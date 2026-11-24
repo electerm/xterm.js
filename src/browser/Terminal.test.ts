@@ -52,6 +52,19 @@ describe('Terminal', () => {
       term.onData(() => done());
       term.coreService.triggerDataEvent('fake');
     });
+    it('should send a Windows IME commit during bare Shift exactly once', () => {
+      term.browser = { ...term.browser, isWindows: true };
+      const data: string[] = [];
+      term.onData(text => data.push(text));
+      const shift = { key: 'Shift', keyCode: 16, shiftKey: true, getModifierState: () => false };
+      const commit = { inputType: 'insertText', composed: true, data: 'git' } as InputEvent;
+      term.keyDown(shift);
+      assert.isFalse(term.inputEvent({ ...commit, inputType: 'insertCompositionText' }));
+      assert.isTrue(term.inputEvent(commit));
+      term.keyDown({ ...shift, key: 'A', keyCode: 65 });
+      assert.isFalse(term.inputEvent({ ...commit, data: 'A' }));
+      assert.deepEqual(data, ['git']);
+    });
     it('should fire the onCursorMove event', () => {
       return new Promise<void>(async r => {
         term.onCursorMove(() => r());

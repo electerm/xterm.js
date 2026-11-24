@@ -102,10 +102,9 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
   private _keyDownHandled: boolean = false;
 
   /**
-   * Records whether a keydown event has occurred since the last keyup event, i.e. whether a key
-   * is currently "pressed".
+   * Suppress composed insertText while handling a physical key to avoid sending its text twice.
    */
-  private _keyDownSeen: boolean = false;
+  private _suppressComposedInput: boolean = false;
 
   /**
    * Records whether the keypress event has already been handled and triggered a data event, if so
@@ -844,7 +843,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
    */
   protected _keyDown(event: KeyboardEvent): boolean | undefined {
     this._keyDownHandled = false;
-    this._keyDownSeen = true;
+    this._suppressComposedInput = true;
 
     if (this._customKeyEventHandler && this._customKeyEventHandler(event) === false) {
       return false;
@@ -891,6 +890,11 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     }
 
     if (!result.key) {
+      // Sogou Pinyin on Windows can commit preedit text via insertText during a bare Shift
+      // keydown. Only allow this after shortcuts, composition and keyboard protocols had their turn.
+      if (this.browser.isWindows && event.key === 'Shift' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing) {
+        this._suppressComposedInput = false;
+      }
       return true;
     }
 
@@ -948,7 +952,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
   }
 
   protected _keyUp(ev: KeyboardEvent): void {
-    this._keyDownSeen = false;
+    this._suppressComposedInput = false;
 
     if (this._customKeyEventHandler && this._customKeyEventHandler(ev) === false) {
       return;
@@ -1029,7 +1033,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     // Only support emoji IMEs when screen reader mode is disabled as the event must bubble up to
     // support reading out character input which can doubling up input characters
     // Based on these event traces: https://github.com/xtermjs/xterm.js/issues/3679
-    if (ev.data && ev.inputType === 'insertText' && (!ev.composed || !this._keyDownSeen) && !this.optionsService.rawOptions.screenReaderMode) {
+    if (ev.data && ev.inputType === 'insertText' && (!ev.composed || !this._suppressComposedInput) && !this.optionsService.rawOptions.screenReaderMode) {
       if (this._keyPressHandled) {
         return false;
       }
