@@ -3,12 +3,13 @@
  * @license MIT
  */
 
-import { MockCompositionHelper, MockRenderer, MockViewport, TestTerminal } from './TestUtils.test';
+import { MockCompositionHelper, MockRenderer, MockRenderService, MockViewport, TestTerminal } from './TestUtils.test';
+import { CompositionHelper } from './input/CompositionHelper';
 import type { IBrowser } from './Types';
 import { assert } from 'chai';
 import { DEFAULT_ATTR_DATA } from '../common/buffer/BufferLine';
 import { CellData } from '../common/buffer/CellData';
-import { MockUnicodeService, createCellData } from '../common/TestUtils.test';
+import { MockBufferService, MockOptionsService, MockUnicodeService, createCellData } from '../common/TestUtils.test';
 import { IMarker } from '../common/buffer/Types';
 
 const INIT_COLS = 80;
@@ -64,6 +65,79 @@ describe('Terminal', () => {
       term.keyDown({ ...shift, key: 'A', keyCode: 65 });
       assert.isFalse(term.inputEvent({ ...commit, data: 'A' }));
       assert.deepEqual(data, ['git']);
+    });
+    it('uses the Linux Chromium keypress for IME and ASCII punctuation exactly once', () => {
+      term.browser = { ...term.browser, isDesktopLinuxChromium: true };
+      const data: string[] = [];
+      term.onData(text => data.push(text));
+      for (const [key, keyCode, text] of [['[', 219, '【'], [']', 221, '】'], ['.', 190, '。'], ['[', 219, '[']] as const) {
+        const events: string[] = [];
+        assert.isTrue(term.keyDown({ key, keyCode, stopPropagation: () => events.push('stop down') }));
+        assert.isTrue(term.keyPress({
+          charCode: text.charCodeAt(0),
+          preventDefault: () => events.push('prevent press'),
+          stopPropagation: () => events.push('stop press')
+        }));
+        assert.deepEqual(events, ['stop down', 'prevent press', 'stop press']);
+        assert.isFalse(term.inputEvent({ inputType: 'insertText', composed: true, data: text } as InputEvent));
+      }
+      assert.deepEqual(data, ['【', '】', '。', '[']);
+    });
+    it('leaves punctuation available to the screen reader without sending it twice', () => {
+      term.browser = { ...term.browser, isDesktopLinuxChromium: true };
+      term.options.screenReaderMode = true;
+      const data: string[] = [];
+      term.onData(text => data.push(text));
+      assert.isTrue(term.keyDown({ key: '[', keyCode: 219 }));
+      assert.isTrue(term.keyPress({ charCode: '【'.charCodeAt(0) }));
+      assert.isFalse(term.inputEvent({ inputType: 'insertText', composed: true, data: '【' } as InputEvent));
+      assert.deepEqual(data, ['【']);
+    });
+    it('keeps punctuation on keydown outside desktop Linux Chromium', () => {
+      term.browser = { ...term.browser, isDesktopLinuxChromium: false };
+      const data: string[] = [];
+      term.onData(text => data.push(text));
+      term.keyDown({ key: '[', keyCode: 219, preventDefault: () => {}, stopPropagation: () => {} });
+      assert.deepEqual(data, ['[']);
+    });
+    it('lets keyboard protocols encode punctuation on keydown', () => {
+      term.browser = { ...term.browser, isDesktopLinuxChromium: true };
+      term.options.vtExtensions = { kittyKeyboard: true, win32InputMode: true };
+      const data: string[] = [];
+      term.onData(text => data.push(text));
+      const event = { type: 'keydown', key: '[', code: 'BracketLeft', keyCode: 219, preventDefault: () => {}, stopPropagation: () => {} };
+      term.coreService.kittyKeyboard.flags = 8; // Report all keys as escape codes.
+      term.keyDown(event);
+      term.coreService.kittyKeyboard.flags = 0;
+      term.coreService.decPrivateModes.win32InputMode = true;
+      term.keyDown(event);
+      assert.equal(data[0], '\x1b[91u');
+      assert.match(data[1], /^\x1b\[219;\d+;91;1;/);
+    });
+    it('keeps Ctrl+[ as Escape on Linux Chromium', () => {
+      term.browser = { ...term.browser, isDesktopLinuxChromium: true };
+      const data: string[] = [];
+      term.onData(text => data.push(text));
+      term.keyDown({ key: '[', keyCode: 219, ctrlKey: true, preventDefault: () => {}, stopPropagation: () => {} });
+      assert.deepEqual(data, ['\x1b']);
+    });
+    it('sends a pending Fcitx5 candidate and trailing punctuation once in order', async () => {
+      term.browser = { ...term.browser, isDesktopLinuxChromium: true };
+      const data: string[] = [];
+      term.onData(text => data.push(text));
+      const textarea = { value: '' } as HTMLTextAreaElement;
+      const view = { classList: { add: () => {}, remove: () => {} } } as unknown as HTMLElement;
+      const helper = new CompositionHelper(textarea, view, new MockBufferService(10, 5), new MockOptionsService(), term.coreService, new MockRenderService());
+      (term as any)._compositionHelper = helper;
+      helper.compositionstart();
+      textarea.value = '】';
+      term.keyDown({ key: 'Process', keyCode: 229, isComposing: true });
+      helper.compositionend();
+      term.keyPress({ code: '', charCode: '，'.charCodeAt(0) });
+      textarea.value += '，';
+      term.inputEvent({ inputType: 'insertText', composed: true, data: '，' } as InputEvent);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      assert.deepEqual(data, ['】，']);
     });
     it('should fire the onCursorMove event', () => {
       return new Promise<void>(async r => {

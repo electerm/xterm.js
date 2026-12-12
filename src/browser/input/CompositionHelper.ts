@@ -41,6 +41,7 @@ export class CompositionHelper {
    * in-progress composition.
    */
   private _isSendingComposition: boolean;
+  public get isSendingComposition(): boolean { return this._isSendingComposition; }
 
   /**
    * Data already sent due to keydown event.

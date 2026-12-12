@@ -343,6 +343,7 @@ export class MockViewport implements IViewport {
 }
 
 export class MockCompositionHelper implements ICompositionHelper {
+  public isSendingComposition = false;
   public get isComposing(): boolean {
     return false;
   }

@@ -101,6 +101,9 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
    */
   private _keyDownHandled: boolean = false;
 
+  /** Cancel the browser's default insertion once keypress supplies the actual punctuation. */
+  private _deferredPunctuation: boolean = false;
+
   /**
    * Suppress composed insertText while handling a physical key to avoid sending its text twice.
    */
@@ -843,6 +846,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
    */
   protected _keyDown(event: KeyboardEvent): boolean | undefined {
     this._keyDownHandled = false;
+    this._deferredPunctuation = false;
     this._suppressComposedInput = true;
 
     if (this._customKeyEventHandler && this._customKeyEventHandler(event) === false) {
@@ -891,7 +895,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
 
     if (!result.key) {
       // Sogou Pinyin on Windows can commit preedit text via insertText during a bare Shift
-      // keydown. Only allow this after shortcuts, composition and keyboard protocols had their turn.
+      // keydown. Allow this only after shortcuts, composition and keyboard protocols run.
       if (this.browser.isWindows && event.key === 'Shift' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing) {
         this._suppressComposedInput = false;
       }
@@ -903,6 +907,15 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     // or Win32 input mode as they need to send proper sequences for all key events.
     if (!this._keyboardService.useKitty && !this._keyboardService.useWin32InputMode && event.key && !event.ctrlKey && !event.altKey && !event.metaKey && event.key.length === 1) {
       if (event.key.charCodeAt(0) >= 65 && event.key.charCodeAt(0) <= 90) {
+        return true;
+      }
+      // Linux Chromium reports the physical punctuation on keydown and the IME's
+      // committed character on keypress (e.g. Fcitx5: '[' -> '【'). Let it through.
+      if (this.browser.isDesktopLinuxChromium && event.key >= '!' && event.key <= '~' && !/[a-z0-9]/i.test(event.key)) {
+        if (!this.optionsService.rawOptions.screenReaderMode) {
+          event.stopPropagation();
+          this._deferredPunctuation = true;
+        }
         return true;
       }
     }
@@ -952,6 +965,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
   }
 
   protected _keyUp(ev: KeyboardEvent): void {
+    this._deferredPunctuation = false;
     this._suppressComposedInput = false;
 
     if (this._customKeyEventHandler && this._customKeyEventHandler(ev) === false) {
@@ -992,6 +1006,13 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       return false;
     }
 
+    // Fcitx5 can finish a candidate and insert punctuation in the same event.
+    // The pending composition reads both from the textarea in order. Sending
+    // the IME-generated keypress here would prepend a second copy.
+    if (this.browser.isDesktopLinuxChromium && !ev.code && ev.charCode >= 32 && this._compositionHelper?.isSendingComposition) {
+      return false;
+    }
+
     if (ev.charCode) {
       key = ev.charCode;
     } else if (ev.which === null || ev.which === undefined) {
@@ -1009,6 +1030,12 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     }
 
     key = String.fromCharCode(key);
+
+    if (this._deferredPunctuation) {
+      this._deferredPunctuation = false;
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
 
     this._onKey.fire({ key, domEvent: ev });
     this._showCursor();

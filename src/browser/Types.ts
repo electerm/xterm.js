@@ -39,6 +39,7 @@ export type LineData = CharData[];
 
 export interface ICompositionHelper {
   readonly isComposing: boolean;
+  readonly isSendingComposition: boolean;
   compositionstart(): void;
   compositionupdate(ev: CompositionEvent): void;
   compositionend(): void;
@@ -51,6 +52,7 @@ export interface IBrowser {
   userAgent: string;
   platform: string;
   isFirefox: boolean;
+  isDesktopLinuxChromium: boolean;
   isMac: boolean;
   isIpad: boolean;
   isIphone: boolean;

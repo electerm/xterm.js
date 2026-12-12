@@ -52,3 +52,4 @@ export const isWindows = ['Windows', 'Win16', 'Win32', 'WinCE'].includes(platfor
 export const isLinux = platform.indexOf('Linux') >= 0;
 // Note that when this is true, isLinux will also be true.
 export const isChromeOS = /\bCrOS\b/.test(userAgent);
+export const isDesktopLinuxChromium = isLinux && isChrome && !isChromeOS && !/\bAndroid\b/.test(userAgent);
