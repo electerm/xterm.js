@@ -139,17 +139,17 @@ describe('SelectionService', () => {
       assert.equal(selectionService.selectionText, ' ');
       // Ensure wide characters work when wrapped in normal width characters
       selectionService.selectWordAt([5, 0]);
-      assert.equal(selectionService.selectionText, 'a中文b');
+      assert.equal(selectionService.selectionText, 'a');
       selectionService.selectWordAt([6, 0]);
-      assert.equal(selectionService.selectionText, 'a中文b');
+      assert.equal(selectionService.selectionText, '中文');
       selectionService.selectWordAt([7, 0]);
-      assert.equal(selectionService.selectionText, 'a中文b');
+      assert.equal(selectionService.selectionText, '中文');
       selectionService.selectWordAt([8, 0]);
-      assert.equal(selectionService.selectionText, 'a中文b');
+      assert.equal(selectionService.selectionText, '中文');
       selectionService.selectWordAt([9, 0]);
-      assert.equal(selectionService.selectionText, 'a中文b');
+      assert.equal(selectionService.selectionText, '中文');
       selectionService.selectWordAt([10, 0]);
-      assert.equal(selectionService.selectionText, 'a中文b');
+      assert.equal(selectionService.selectionText, 'b');
       selectionService.selectWordAt([11, 0]);
       assert.equal(selectionService.selectionText, ' ');
       // Ensure normal width characters work fine in a line containing wide characters
@@ -159,6 +159,48 @@ describe('SelectionService', () => {
       assert.equal(selectionService.selectionText, 'foo');
       selectionService.selectWordAt([14, 0]);
       assert.equal(selectionService.selectionText, 'foo');
+    });
+    it('separates commit IDs from punctuation and spaces in Chinese prose', () => {
+      for (const text of [
+        '提交“be83f11d583”完成', '提交——be83f11d583——完成', '提交…be83f11d583…完成',
+        '提交\u00A0be83f11d583\u00A0完成', '提交〖be83f11d583〗完成', '提交·be83f11d583·完成'
+      ]) {
+        buffer.lines.set(0, stringToRow(text));
+        selectionService.selectWordAt([6, 0]);
+        assert.equal(selectionService.selectionText, 'be83f11d583');
+      }
+    });
+    it('allows spaces inside a word when omitted from the separator option', () => {
+      optionsService.rawOptions.wordSeparator = '|';
+      buffer.lines.set(0, stringToRow('one two|three'));
+      selectionService.selectWordAt([2, 0]);
+      assert.equal(selectionService.selectionText, 'one two');
+    });
+    it('keeps identifiers intact between Han characters on either side of a wrap', () => {
+      buffer.lines.set(0, stringToRow('                中a_1'));
+      buffer.lines.set(1, stringToRow('2b完成'));
+      buffer.lines.get(1)!.isWrapped = true;
+      selectionService.selectWordAt([18, 0]);
+      assert.equal(selectionService.selectionText, 'a_12b');
+      selectionService.selectWordAt([0, 1]);
+      assert.equal(selectionService.selectionText, 'a_12b');
+      selectionService.selectWordAt([2, 1]);
+      assert.equal(selectionService.selectionText, '完成');
+    });
+    it('stops at a wide configured separator to the left and right and a script change at a wrap', () => {
+      optionsService.rawOptions.wordSeparator = ' ★';
+      const line = stringToRow('               aXXbc');
+      line.setCell(16, createCellData(0, '★', 2));
+      line.setCell(17, createCellData(0, '', 0));
+      buffer.lines.set(0, line);
+      buffer.lines.set(1, stringToRow('中文'));
+      buffer.lines.get(1)!.isWrapped = true;
+      selectionService.selectWordAt([15, 0]);
+      assert.equal(selectionService.selectionText, 'a');
+      selectionService.selectWordAt([19, 0]);
+      assert.equal(selectionService.selectionText, 'bc');
+      selectionService.selectWordAt([0, 1]);
+      assert.equal(selectionService.selectionText, '中文');
     });
     it('should select up to non-path characters that are commonly adjacent to paths', () => {
       buffer.lines.set(0, stringToRow('(cd)[ef]{gh}\'ij"'));

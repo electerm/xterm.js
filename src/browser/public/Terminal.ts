@@ -184,6 +184,10 @@ export class Terminal extends Disposable implements ITerminalApi {
   public getSelection(): string {
     return this._core.getSelection();
   }
+  public getWordRangeAt(column: number, row: number): IBufferRange | undefined {
+    this._verifyIntegers(column, row);
+    return this._core.getWordRangeAt(column, row);
+  }
   public getSelectionPosition(): IBufferRange | undefined {
     return this._core.getSelectionPosition();
   }

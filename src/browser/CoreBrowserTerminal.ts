@@ -39,6 +39,7 @@ import { LinkProviderService } from './services/LinkProviderService';
 import { MouseCoordsService } from './services/MouseCoordsService';
 import { MouseEventCssClasses, MouseService } from './services/MouseService';
 import { RenderService } from './services/RenderService';
+import { getWordRange } from './selection/WordRange';
 import { SelectionService } from './services/SelectionService';
 import { ICharSizeService, ICharacterJoinerService, ICoreBrowserService, IKeyboardService, ILinkProviderService, IMouseCoordsService, IMouseService, IRenderService, ISelectionService, IThemeService } from './services/Services';
 import { ThemeService } from './services/ThemeService';
@@ -804,6 +805,9 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     return this._selectionService ? this._selectionService.selectionText : '';
   }
 
+  public getWordRangeAt(column: number, row: number): IBufferRange | undefined {
+    return getWordRange(this.buffer, this.cols, column, row, this.options.wordSeparator, 'word');
+  }
   public getSelectionPosition(): IBufferRange | undefined {
     if (!this._selectionService || !this._selectionService.hasSelection) {
       return undefined;

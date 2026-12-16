@@ -331,8 +331,9 @@ declare module '@xterm/xterm' {
     windowsPty?: IWindowsPty;
 
     /**
-     * A string containing all characters that are considered word separated by
-     * the double click to select work logic.
+     * Characters that separate words on double click. Chinese punctuation
+     * and boundaries between Han characters and Latin identifiers also
+     * separate words.
      */
     wordSeparator?: string;
 
@@ -1299,6 +1300,14 @@ declare module '@xterm/xterm' {
      * Gets the selection position or undefined if there is no selection.
      */
     getSelectionPosition(): IBufferRange | undefined;
+
+    /**
+     * Gets the word at a zero-based buffer column and absolute buffer row
+     * without changing the selection. The returned coordinates are zero-based
+     * with an exclusive end column. Returns undefined for blanks, separators
+     * and positions outside the buffer.
+     */
+    getWordRangeAt(column: number, row: number): IBufferRange | undefined;
 
     /**
      * Clears the current terminal selection.

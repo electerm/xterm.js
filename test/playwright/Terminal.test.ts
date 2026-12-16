@@ -224,6 +224,41 @@ test.describe('API Integration Tests', () => {
     });
   });
 
+  test('double click and word lookup isolate a commit ID next to Chinese punctuation', async () => {
+    await openTerminal(ctx, { cols: 40, rows: 5 });
+    await ctx.proxy.write('!8496：be83f11d583（webauth 密码');
+    const range = { start: { x: 7, y: 0 }, end: { x: 18, y: 0 } };
+    deepStrictEqual(await ctx.proxy.getWordRangeAt(10, 0), range);
+    strictEqual(await ctx.proxy.getWordRangeAt(6, 0), undefined);
+    strictEqual(await ctx.proxy.getWordRangeAt(40, 0), undefined);
+    strictEqual(await ctx.proxy.getWordRangeAt(0, 5), undefined);
+    strictEqual(await ctx.proxy.hasSelection(), false);
+    const screen = (await ctx.page.locator('.xterm-screen').boundingBox())!;
+    await ctx.page.mouse.dblclick(screen.x + screen.width * 17.75 / 40, screen.y + screen.height * 0.5 / 5);
+    strictEqual(await ctx.proxy.getSelection(), 'be83f11d583');
+    deepStrictEqual(await ctx.proxy.getSelectionPosition(), range);
+  });
+
+  test('word lookup uses absolute cell positions across wraps and respects custom separators', async () => {
+    await openTerminal(ctx, { cols: 8, rows: 2, wordSeparator: ' |' });
+    await ctx.proxy.write('\r\n提交ab.cd|完成');
+    const range = { start: { x: 4, y: 1 }, end: { x: 1, y: 2 } };
+    deepStrictEqual(await ctx.proxy.getWordRangeAt(7, 1), range);
+    deepStrictEqual(await ctx.proxy.getWordRangeAt(0, 2), range);
+    strictEqual(await ctx.proxy.getWordRangeAt(1, 2), undefined);
+    deepStrictEqual(await ctx.proxy.getWordRangeAt(3, 2), { start: { x: 2, y: 2 }, end: { x: 6, y: 2 } });
+  });
+
+  test('a wide character wrapping at the margin skips padding but preserves real spaces', async () => {
+    await openTerminal(ctx, { cols: 5, rows: 4 });
+    await ctx.proxy.write('中文字符\r\n中文 字符');
+    const range = { start: { x: 0, y: 0 }, end: { x: 4, y: 1 } };
+    deepStrictEqual(await ctx.proxy.getWordRangeAt(0, 0), range);
+    deepStrictEqual(await ctx.proxy.getWordRangeAt(3, 1), range);
+    deepStrictEqual(await ctx.proxy.getWordRangeAt(1, 2), { start: { x: 0, y: 2 }, end: { x: 4, y: 2 } });
+    deepStrictEqual(await ctx.proxy.getWordRangeAt(2, 3), { start: { x: 0, y: 3 }, end: { x: 4, y: 3 } });
+  });
+
   test('selection', async () => {
     await openTerminal(ctx, { rows: 5, cols: 5 });
     await ctx.proxy.write(`\n\nfoo\n\n\rbar\n\n\rbaz`);

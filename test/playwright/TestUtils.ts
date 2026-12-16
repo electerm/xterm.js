@@ -114,7 +114,7 @@ interface ITerminalProxyCustomMethods {
 }
 
 type TerminalProxyAsyncPropOverrides = 'cols' | 'rows' | 'modes';
-type TerminalProxyAsyncMethodOverrides = 'hasSelection' | 'getSelection' | 'getSelectionPosition' | 'registerMarker' | 'registerDecoration';
+type TerminalProxyAsyncMethodOverrides = 'hasSelection' | 'getSelection' | 'getSelectionPosition' | 'getWordRangeAt' | 'registerMarker' | 'registerDecoration';
 type TerminalProxyCustomOverrides = 'buffer' | 'dimensions' | (
   // The below are not implemented yet
   'element' |
@@ -255,6 +255,9 @@ export class TerminalProxy implements ITerminalProxyCustomMethods, PlaywrightApi
   public async blur(): Promise<void> { return this.evaluate(([term]) => term.blur()); }
   public async hasSelection(): Promise<boolean> { return this.evaluate(([term]) => term.hasSelection()); }
   public async getSelection(): Promise<string> { return this.evaluate(([term]) => term.getSelection()); }
+  public async getWordRangeAt(column: number, row: number): Promise<IBufferRange | undefined> {
+    return this._page.evaluate(([term, column, row]) => term.getWordRangeAt(column, row), [await this.getHandle(), column, row] as const);
+  }
   public async getSelectionPosition(): Promise<IBufferRange | undefined> { return this.evaluate(([term]) => term.getSelectionPosition()); }
   public async selectAll(): Promise<void> { return this.evaluate(([term]) => term.selectAll()); }
   public async selectLines(start: number, end: number): Promise<void> { return this._page.evaluate(([term, start, end]) => term.selectLines(start, end), [await this.getHandle(), start, end] as const); }

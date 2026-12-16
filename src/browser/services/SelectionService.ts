@@ -12,9 +12,9 @@ import { ICoreBrowserService, IMouseCoordsService, IRenderService, ISelectionSer
 import { Disposable, MutableDisposable, toDisposable } from '../../common/Lifecycle';
 import * as Browser from '../../common/Platform';
 import { IDisposable } from '../../common/Types';
-import { IBuffer, IBufferLine, ICellData } from '../../common/buffer/Types';
+import { IBuffer } from '../../common/buffer/Types';
 import { getRangeLength } from '../../common/buffer/BufferRange';
-import { CellData } from '../../common/buffer/CellData';
+import { getWordRange } from '../selection/WordRange';
 import { IBufferService, ICoreService, IMouseStateService, IOptionsService } from '../../common/services/Services';
 import { Emitter } from '../../common/Event';
 
@@ -41,14 +41,6 @@ const enum Constants {
 
 const NON_BREAKING_SPACE_CHAR = String.fromCharCode(160);
 const ALL_NON_BREAKING_SPACE_REGEX = new RegExp(NON_BREAKING_SPACE_CHAR, 'g');
-
-/**
- * Represents a position of a word on a line.
- */
-interface IWordPosition {
-  start: number;
-  length: number;
-}
 
 /**
  * A selection mode, this drives how the selection behaves on mouse move.
@@ -103,7 +95,6 @@ export class SelectionService extends Disposable implements ISelectionService {
   private _mouseMoveListener: EventListener;
   private _mouseUpListener: EventListener;
   private readonly _trimListener = this._register(new MutableDisposable<IDisposable>());
-  private _workCell: CellData = new CellData();
 
   private _mouseDownTimeStamp: number = 0;
   private _oldHasSelection: boolean = false;
@@ -310,7 +301,7 @@ export class SelectionService extends Disposable implements ISelectionService {
    * @param event The mouse event
    */
   private _isClickInSelection(event: MouseEvent): boolean {
-    const coords = this._getMouseBufferCoords(event);
+    const coords = this._getMouseBufferCoords(event, false);
     const start = this._model.finalSelectionStart;
     const end = this._model.finalSelectionEnd;
 
@@ -351,7 +342,7 @@ export class SelectionService extends Disposable implements ISelectionService {
       return true;
     }
 
-    const coords = this._getMouseBufferCoords(event);
+    const coords = this._getMouseBufferCoords(event, false);
     if (coords) {
       this._selectWordAt(coords, allowWhitespaceOnlySelection);
       this._model.selectionEnd = undefined;
@@ -394,8 +385,8 @@ export class SelectionService extends Disposable implements ISelectionService {
    * Gets the 0-based [x, y] buffer coordinates of the current mouse event.
    * @param event The mouse event.
    */
-  private _getMouseBufferCoords(event: MouseEvent): [number, number] | undefined {
-    const coords = this._mouseCoordsService.getCoords(event, this._screenElement, this._bufferService.cols, this._bufferService.rows, true);
+  private _getMouseBufferCoords(event: MouseEvent, roundToBoundary: boolean = true): [number, number] | undefined {
+    const coords = this._mouseCoordsService.getCoords(event, this._screenElement, this._bufferService.cols, this._bufferService.rows, roundToBoundary);
     if (!coords) {
       return undefined;
     }
@@ -641,8 +632,8 @@ export class SelectionService extends Disposable implements ISelectionService {
     // at the end.
     const previousSelectionEnd = this._model.selectionEnd ? [this._model.selectionEnd[0], this._model.selectionEnd[1]] : null;
 
-    // Set the initial selection end based on the mouse coordinates
-    this._model.selectionEnd = this._getMouseBufferCoords(event);
+    // Word selection uses the glyph under the pointer, even on the right half of the cell.
+    this._model.selectionEnd = this._getMouseBufferCoords(event, this._activeSelectionMode !== SelectionMode.WORD);
     if (!this._model.selectionEnd) {
       this.refresh(true);
       return;
@@ -793,30 +784,6 @@ export class SelectionService extends Disposable implements ISelectionService {
     this._trimListener.value = e.activeBuffer.lines.onTrim(amount => this._handleTrim(amount));
   }
 
-  /**
-   * Converts a viewport column (0 to cols - 1) to the character index on the
-   * buffer line, the latter takes into account wide and null characters.
-   * @param bufferLine The buffer line to use.
-   * @param x The x index in the buffer line to convert.
-   */
-  private _convertViewportColToCharacterIndex(bufferLine: IBufferLine, x: number): number {
-    let charIndex = x;
-    for (let i = 0; x >= i; i++) {
-      const length = bufferLine.loadCell(i, this._workCell).getChars().length;
-      if (this._workCell.getWidth() === 0) {
-        // Wide characters aren't included in the line string so decrement the
-        // index so the index is back on the wide character.
-        charIndex--;
-      } else if (length > 1 && x !== i) {
-        // Emojis take up multiple characters, so adjust accordingly. For these
-        // we don't want ot include the character at the column as we're
-        // returning the start index in the string, not the end index.
-        charIndex += length - 1;
-      }
-    }
-    return charIndex;
-  }
-
   public setSelection(col: number, row: number, length: number): void {
     this._model.clearSelection();
     this._removeMouseDownListeners();
@@ -835,218 +802,26 @@ export class SelectionService extends Disposable implements ISelectionService {
     }
   }
 
-  /**
-   * Gets positional information for the word at the coordinated specified.
-   * @param coords The coordinates to get the word at.
-   */
-  private _getWordAt(coords: [number, number], allowWhitespaceOnlySelection: boolean, followWrappedLinesAbove: boolean = true, followWrappedLinesBelow: boolean = true): IWordPosition | undefined {
-    // Ensure coords are within viewport (eg. not within scroll bar)
-    if (coords[0] >= this._bufferService.cols) {
-      return undefined;
-    }
-
-    const buffer = this._bufferService.buffer;
-    const bufferLine = buffer.lines.get(coords[1]);
-    if (!bufferLine) {
-      return undefined;
-    }
-
-    const line = buffer.translateBufferLineToString(coords[1], false);
-
-    // Get actual index, taking into consideration wide characters
-    let startIndex = this._convertViewportColToCharacterIndex(bufferLine, coords[0]);
-    let endIndex = startIndex;
-
-    // Record offset to be used later
-    const charOffset = coords[0] - startIndex;
-    let leftWideCharCount = 0;
-    let rightWideCharCount = 0;
-    let leftLongCharOffset = 0;
-    let rightLongCharOffset = 0;
-
-    if (line.charAt(startIndex) === ' ') {
-      // Expand until non-whitespace is hit
-      while (startIndex > 0 && line.charAt(startIndex - 1) === ' ') {
-        startIndex--;
-      }
-      while (endIndex < line.length && line.charAt(endIndex + 1) === ' ') {
-        endIndex++;
-      }
-    } else {
-      // Expand until whitespace is hit. This algorithm works by scanning left
-      // and right from the starting position, keeping both the index format
-      // (line) and the column format (bufferLine) in sync. When a wide
-      // character is hit, it is recorded and the column index is adjusted.
-      let startCol = coords[0];
-      let endCol = coords[0];
-
-      // Consider the initial position, skip it and increment the wide char
-      // variable
-      if (bufferLine.getWidth(startCol) === 0) {
-        leftWideCharCount++;
-        startCol--;
-      }
-      if (bufferLine.getWidth(endCol) === 2) {
-        rightWideCharCount++;
-        endCol++;
-      }
-
-      // Adjust the end index for characters whose length are > 1 (emojis)
-      const length = bufferLine.getString(endCol).length;
-      if (length > 1) {
-        rightLongCharOffset += length - 1;
-        endIndex += length - 1;
-      }
-
-      // Expand the string in both directions until a space is hit
-      while (startCol > 0 && startIndex > 0 && !this._isCharWordSeparator(bufferLine.loadCell(startCol - 1, this._workCell))) {
-        bufferLine.loadCell(startCol - 1, this._workCell);
-        const length = this._workCell.getChars().length;
-        if (this._workCell.getWidth() === 0) {
-          // If the next character is a wide char, record it and skip the column
-          leftWideCharCount++;
-          startCol--;
-        } else if (length > 1) {
-          // If the next character's string is longer than 1 char (eg. emoji),
-          // adjust the index
-          leftLongCharOffset += length - 1;
-          startIndex -= length - 1;
-        }
-        startIndex--;
-        startCol--;
-      }
-      while (endCol < bufferLine.length && endIndex + 1 < line.length && !this._isCharWordSeparator(bufferLine.loadCell(endCol + 1, this._workCell))) {
-        bufferLine.loadCell(endCol + 1, this._workCell);
-        const length = this._workCell.getChars().length;
-        if (this._workCell.getWidth() === 2) {
-          // If the next character is a wide char, record it and skip the column
-          rightWideCharCount++;
-          endCol++;
-        } else if (length > 1) {
-          // If the next character's string is longer than 1 char (eg. emoji),
-          // adjust the index
-          rightLongCharOffset += length - 1;
-          endIndex += length - 1;
-        }
-        endIndex++;
-        endCol++;
-      }
-    }
-
-    // Incremenet the end index so it is at the start of the next character
-    endIndex++;
-
-    // Calculate the start _column_, converting the the string indexes back to
-    // column coordinates.
-    let start =
-      startIndex // The index of the selection's start char in the line string
-      + charOffset // The difference between the initial char's column and index
-      - leftWideCharCount // The number of wide chars left of the initial char
-      + leftLongCharOffset; // The number of additional chars left of the initial char added by columns with strings longer than 1 (emojis)
-
-    // Calculate the length in _columns_, converting the the string indexes back
-    // to column coordinates.
-    let length = Math.min(this._bufferService.cols, // Disallow lengths larger than the terminal cols
-      endIndex // The index of the selection's end char in the line string
-      - startIndex // The index of the selection's start char in the line string
-      + leftWideCharCount // The number of wide chars left of the initial char
-      + rightWideCharCount // The number of wide chars right of the initial char (inclusive)
-      - leftLongCharOffset // The number of additional chars left of the initial char added by columns with strings longer than 1 (emojis)
-      - rightLongCharOffset); // The number of additional chars right of the initial char (inclusive) added by columns with strings longer than 1 (emojis)
-
-    if (!allowWhitespaceOnlySelection && line.slice(startIndex, endIndex).trim() === '') {
-      return undefined;
-    }
-
-    // Recurse upwards if the line is wrapped and the word wraps to the above line
-    if (followWrappedLinesAbove) {
-      if (start === 0 && bufferLine.getCodePoint(0) !== 32 /* ' ' */) {
-        const previousBufferLine = buffer.lines.get(coords[1] - 1);
-        if (previousBufferLine && bufferLine.isWrapped && previousBufferLine.getCodePoint(this._bufferService.cols - 1) !== 32 /* ' ' */) {
-          const previousLineWordPosition = this._getWordAt([this._bufferService.cols - 1, coords[1] - 1], false, true, false);
-          if (previousLineWordPosition) {
-            const offset = this._bufferService.cols - previousLineWordPosition.start;
-            start -= offset;
-            length += offset;
-          }
-        }
-      }
-    }
-
-    // Recurse downwards if the line is wrapped and the word wraps to the next line
-    if (followWrappedLinesBelow) {
-      if (start + length === this._bufferService.cols && bufferLine.getCodePoint(this._bufferService.cols - 1) !== 32 /* ' ' */) {
-        const nextBufferLine = buffer.lines.get(coords[1] + 1);
-        if (nextBufferLine?.isWrapped && nextBufferLine.getCodePoint(0) !== 32 /* ' ' */) {
-          const nextLineWordPosition = this._getWordAt([0, coords[1] + 1], false, false, true);
-          if (nextLineWordPosition) {
-            length += nextLineWordPosition.length;
-          }
-        }
-      }
-    }
-
-    return { start, length };
+  private _getWordAt([column, row]: [number, number], allowWhitespaceOnlySelection: boolean): IBufferRange | undefined {
+    return getWordRange(this._bufferService.buffer, this._bufferService.cols, column, row,
+      this._optionsService.rawOptions.wordSeparator, allowWhitespaceOnlySelection ? 'doubleClick' : 'rightClick');
   }
 
-  /**
-   * Selects the word at the coordinates specified.
-   * @param coords The coordinates to get the word at.
-   * @param allowWhitespaceOnlySelection If whitespace should be selected
-   */
   protected _selectWordAt(coords: [number, number], allowWhitespaceOnlySelection: boolean): void {
-    const wordPosition = this._getWordAt(coords, allowWhitespaceOnlySelection);
-    if (wordPosition) {
-      // Adjust negative start value
-      while (wordPosition.start < 0) {
-        wordPosition.start += this._bufferService.cols;
-        coords[1]--;
-      }
-      this._model.selectionStart = [wordPosition.start, coords[1]];
-      this._model.selectionStartLength = wordPosition.length;
+    const range = this._getWordAt(coords, allowWhitespaceOnlySelection);
+    if (range) {
+      const { start, end } = range;
+      this._model.selectionStart = [start.x, start.y];
+      this._model.selectionStartLength = (end.y - start.y) * this._bufferService.cols + end.x - start.x;
     }
   }
 
-  /**
-   * Sets the selection end to the word at the coordinated specified.
-   * @param coords The coordinates to get the word at.
-   */
   private _selectToWordAt(coords: [number, number]): void {
-    const wordPosition = this._getWordAt(coords, true);
-    if (wordPosition) {
-      let endRow = coords[1];
-
-      // Adjust negative start value
-      while (wordPosition.start < 0) {
-        wordPosition.start += this._bufferService.cols;
-        endRow--;
-      }
-
-      // Adjust wrapped length value, this only needs to happen when values are reversed as in that
-      // case we're interested in the start of the word, not the end
-      if (!this._model.areSelectionValuesReversed()) {
-        while (wordPosition.start + wordPosition.length > this._bufferService.cols) {
-          wordPosition.length -= this._bufferService.cols;
-          endRow++;
-        }
-      }
-
-      this._model.selectionEnd = [this._model.areSelectionValuesReversed() ? wordPosition.start : wordPosition.start + wordPosition.length, endRow];
+    const range = this._getWordAt(coords, true);
+    if (range) {
+      const edge = this._model.areSelectionValuesReversed() ? range.start : range.end;
+      this._model.selectionEnd = [edge.x, edge.y];
     }
-  }
-
-  /**
-   * Gets whether the character is considered a word separator by the select
-   * word logic.
-   * @param cell The cell to check.
-   */
-  private _isCharWordSeparator(cell: ICellData): boolean {
-    // Zero width characters are never separators as they are always to the
-    // right of wide characters
-    if (cell.getWidth() === 0) {
-      return false;
-    }
-    return this._optionsService.rawOptions.wordSeparator.indexOf(cell.getChars()) >= 0;
   }
 
   /**

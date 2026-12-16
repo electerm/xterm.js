@@ -124,6 +124,9 @@ export class MockTerminal implements ITerminal {
   public getSelection(): string {
     throw new Error('Method not implemented.');
   }
+  public getWordRangeAt(column: number, row: number): IBufferRange | undefined {
+    throw new Error('Method not implemented.');
+  }
   public getSelectionPosition(): IBufferRange | undefined {
     throw new Error('Method not implemented.');
   }
