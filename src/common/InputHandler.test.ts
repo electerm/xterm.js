@@ -4,6 +4,7 @@
  */
 
 import { assert } from 'chai';
+import { XTERM_VERSION } from './Version';
 import { InputHandler } from './InputHandler';
 import { IColorEvent, ColorRequestType, SpecialColorIndex } from './Types';
 import { IAttributeData, IBufferLine } from './buffer/Types';
@@ -1728,14 +1729,14 @@ describe('InputHandler', () => {
       coreService.onData(data => stack.push(data));
       await inputHandler.parseP('\x1b[>q');
       assert.strictEqual(stack.length, 1);
-      assert.ok(stack[0].match(/^\x1bP>\|xterm\.js\(\d+\.\d+\.\d+(-beta\.\d+)?\)\x1b\\/));
+      assert.strictEqual(stack[0], '\x1bP>|xterm.js(' + XTERM_VERSION + ')\x1b\\');
     });
     it('should report xterm.js version for CSI > 0 q', async () => {
       const stack: string[] = [];
       coreService.onData(data => stack.push(data));
       await inputHandler.parseP('\x1b[>0q');
       assert.strictEqual(stack.length, 1);
-      assert.ok(stack[0].match(/^\x1bP>\|xterm\.js\(\d+\.\d+\.\d+(-beta\.\d+)?\)\x1b\\/));
+      assert.strictEqual(stack[0], '\x1bP>|xterm.js(' + XTERM_VERSION + ')\x1b\\');
     });
     it('should not report for CSI > 1 q', async () => {
       const stack: string[] = [];
