@@ -36,8 +36,8 @@ export class CompositionHelper {
    */
   private _compositionSuffix: string;
 
-  private _compositionTimer?: ReturnType<typeof setTimeout>;
-  public get isSendingComposition(): boolean { return this._compositionTimer !== undefined; }
+  private _pendingComposition?: { timer: ReturnType<typeof setTimeout>, start: number, suffix: string };
+  public get isSendingComposition(): boolean { return !!this._pendingComposition; }
 
   /**
    * Data already sent due to keydown event.
@@ -150,72 +150,47 @@ export class CompositionHelper {
     this._isComposing = false;
 
     if (!waitForPropagation) {
-      // Cancel any delayed composition send requests and send the input immediately.
-      clearTimeout(this._compositionTimer);
-      this._compositionTimer = undefined;
-      const input = this._textarea.value.substring(this._compositionPosition.start, this._compositionPosition.end);
-      this._coreService.triggerDataEvent(input, true);
+      // A synchronous key ends active preedit. Include any preceding unsent syllable.
+      const start = this._pendingComposition?.start ?? this._compositionPosition.start;
+      clearTimeout(this._pendingComposition?.timer);
+      this._pendingComposition = undefined;
+      this._coreService.triggerDataEvent(this._textarea.value.substring(start, this._compositionPosition.end), true);
     } else {
-      // Make a deep copy of the composition position here as a new compositionstart event may
-      // fire before the setTimeout executes.
-      const currentCompositionPosition = {
+      // Chromium can revise the last syllable (notably Korean) after compositionend.
+      // Keep the earliest unsent range if several commits land within one task.
+      this._pendingComposition ??= {
         start: this._compositionPosition.start,
-        end: this._compositionPosition.end
+        suffix: this._compositionSuffix,
+        timer: setTimeout(() => this._sendPendingComposition(), 0)
       };
-      const currentCompositionSuffix = this._compositionSuffix;
-
-      // Since composition* events happen before the changes take place in the textarea on most
-      // browsers, use a setTimeout with 0ms time to allow the native compositionend event to
-      // complete. This ensures the correct character is retrieved.
-      // This solution was used because:
-      // - The compositionend event's data property is unreliable, at least on Chromium
-      // - The last compositionupdate event's data property does not always accurately describe
-      //   the character, a counter example being Korean where an ending consonsant can move to
-      //   the following character if the following input is a vowel.
-      this._compositionTimer = setTimeout(() => {
-        // Ensure that the input has not already been sent
-        if (this.isSendingComposition) {
-          this._compositionTimer = undefined;
-          let input;
-          // Add length of data already sent due to keydown event,
-          // otherwise input characters can be duplicated. (Issue #3191)
-          currentCompositionPosition.start += this._dataAlreadySent.length;
-          if (this._isComposing) {
-            // Use the start position of the new composition to get the string
-            // if a new composition has started.
-            input = this._textarea.value.substring(currentCompositionPosition.start, this._compositionPosition.start);
-          } else {
-            // Keep support for non-composition characters typed immediately after composition end
-            // while avoiding re-sending the trailing text that was already present
-            // before composition started.
-            input = this._committedText(currentCompositionPosition.start, currentCompositionSuffix);
-          }
-          if (input.length > 0) {
-            this._coreService.triggerDataEvent(input, true);
-          }
-        }
-      }, 0);
     }
   }
 
-  private _committedText(start: number, suffix: string): string {
+  private _sendPendingComposition(): void {
+    if (!this._pendingComposition) {
+      return;
+    }
+    const { timer, start, suffix } = this._pendingComposition;
+    clearTimeout(timer);
+    this._pendingComposition = undefined;
     const value = this._textarea.value;
-    const end = suffix && value.endsWith(suffix) ? value.length - suffix.length : value.length;
-    return value.slice(start, Math.max(start, end));
+    // Exclude existing screen reader text and any new preedit, but include
+    // punctuation typed after compositionend. Skip previously sent data (#3191).
+    const end = this._isComposing ? this._compositionPosition.start :
+      suffix && value.endsWith(suffix) ? value.length - suffix.length : value.length;
+    const text = value.slice(start + this._dataAlreadySent.length, end);
+    if (text) {
+      this._coreService.triggerDataEvent(text, true);
+    }
   }
 
   /** Windows can deliver another key or blur before the compositionend timer. */
-  public flushPendingInput(continuingIme = false): void {
+  public flushPendingInput(continuingIme = false): string {
     // A following IME key can still revise the last syllable (e.g. Korean).
-    if (!continuingIme && this.isSendingComposition && !this._isComposing) {
-      clearTimeout(this._compositionTimer);
-      this._compositionTimer = undefined;
-      const text = this._committedText(this._compositionPosition.start + this._dataAlreadySent.length, this._compositionSuffix);
-      if (text) {
-        this._coreService.triggerDataEvent(text, true);
-      }
+    if (!continuingIme && !this._isComposing) {
+      this._sendPendingComposition();
     }
-    this._flushTextareaChange();
+    return this._flushTextareaChange();
   }
 
   /** A direct input event supplied the edit, so a later diff would send it again. */
@@ -241,19 +216,19 @@ export class CompositionHelper {
       // The insertText event may arrive in a later task. Only resort to
       // the partial keypress at keyup, blur or the next keydown.
       clearTimeout(this._pendingChange.timer);
-      this._pendingChange.keypress = keypress;
+      this._pendingChange.keypress = (this._pendingChange.keypress ?? '') + keypress;
     }
   }
 
   /** Finish an unreported edit before a later key can replace its snapshot. */
-  private _flushTextareaChange(): void {
+  private _flushTextareaChange(): string {
     if (!this._pendingChange) {
-      return;
+      return '';
     }
     const { oldValue, keypress } = this._pendingChange;
     this.cancelTextareaChange();
     if (this._isComposing) {
-      return;
+      return '';
     }
     const newValue = this._textarea.value;
     const diff = newValue.replace(oldValue, '');
@@ -265,8 +240,14 @@ export class CompositionHelper {
     } else if (newValue !== oldValue) {
       this._coreService.triggerDataEvent(newValue, true);
     } else if (keypress) {
-      this._coreService.triggerDataEvent(keypress, true);
+      // A keypress may carry only the high surrogate of a later edit.
+      const fallback = keypress.replace(/[\uD800-\uDFFF]/gu, '');
+      if (fallback) {
+        this._coreService.triggerDataEvent(fallback, true);
+      }
+      return fallback;
     }
+    return '';
   }
 
   /**

@@ -122,9 +122,10 @@ describe('Terminal', () => {
       it('keeps a standalone Process keypress without an input event', async () => {
         processKey();
         term.keyPress({ charCode: 65 });
+        term.keyPress({ charCode: 66 });
         (term as any)._keyUp({ keyCode: 229, key: 'Process' });
         await tick();
-        assert.deepEqual(data, ['A']);
+        assert.equal(data.join(''), 'AB');
       });
 
       for (const action of ['Enter', 'blur']) {
@@ -203,6 +204,32 @@ describe('Terminal', () => {
         helper.compositionend();
         await tick();
         assert.equal(data.join(''), '아아');
+      });
+
+      it('retains the first of two completed compositions before a synchronous flush', async () => {
+        for (const syllable of ['甲', '乙']) {
+          processKey();
+          helper.compositionstart(true);
+          textarea.value += syllable;
+          helper.compositionend();
+        }
+        term.keyDown({ key: 'Shift', keyCode: 16, shiftKey: true, getModifierState: () => false });
+        await tick();
+        assert.equal(data.join(''), '甲乙');
+      });
+
+      it('does not echo a fallback keypress when the edit arrives after keyup', async () => {
+        term.options.screenReaderMode = true;
+        for (const text of ['、', '……', '😀']) {
+          processKey();
+          term.keyPress({ charCode: text.charCodeAt(0) });
+          await tick();
+          (term as any)._keyUp({ keyCode: 229, key: 'Process' });
+          commit(text);
+        }
+        await tick();
+        assert.equal(data.join(''), '、……😀');
+        assert.include(data, '😀');
       });
 
       it('keeps a pending candidate before trailing direct input', async () => {

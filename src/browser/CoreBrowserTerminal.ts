@@ -110,6 +110,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
    */
   private _suppressComposedInput: boolean = false;
   private _windowsImeKey: boolean = false;
+  private _imeFallbackSent: string = '';
 
   /**
    * Records whether the keypress event has already been handled and triggered a data event, if so
@@ -857,6 +858,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     this._keyDownHandled = false;
     this._deferredPunctuation = false;
     if (this.browser.isWindows) {
+      this._imeFallbackSent = '';
       this._compositionHelper!.flushPendingInput(event.keyCode === 229 || event.isComposing);
       this._keyPressHandled = false;
     }
@@ -981,7 +983,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
 
   protected _keyUp(ev: KeyboardEvent): void {
     if (this._windowsImeKey) {
-      this._compositionHelper!.flushPendingInput(true);
+      this._imeFallbackSent += this._compositionHelper!.flushPendingInput(true);
     }
     // A direct commit can still arrive after keyup. The next keydown or
     // blur ends the Process key sequence.
@@ -1112,8 +1114,17 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       // keys could be ignored
       this._unprocessedDeadKey = false;
 
-      const text = ev.data;
-      this.coreService.triggerDataEvent(text, true);
+      // Some IMEs send the full edit only after keyup delivered a fallback.
+      let text = ev.data;
+      if (this._windowsImeKey && this._imeFallbackSent) {
+        if (text.startsWith(this._imeFallbackSent)) {
+          text = text.slice(this._imeFallbackSent.length);
+        }
+        this._imeFallbackSent = '';
+      }
+      if (text) {
+        this.coreService.triggerDataEvent(text, true);
+      }
       return true;
     }
 
