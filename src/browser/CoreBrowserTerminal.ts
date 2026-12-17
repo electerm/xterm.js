@@ -1061,6 +1061,8 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
 
     this._onKey.fire({ key, domEvent: ev });
     this._showCursor();
+    // A handled keypress resolves any dead key even if native input is prevented.
+    this._unprocessedDeadKey = false;
     // A Process keypress may contain just the first UTF-16 code unit.
     // Prefer the full insertText and use the keypress only if no edit follows.
     if (this._windowsImeKey) {
@@ -1081,10 +1083,6 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     this.coreService.triggerDataEvent(key, true);
 
     this._keyPressHandled = true;
-
-    // The key was handled so clear the dead key state, otherwise certain keystrokes like arrow
-    // keys could be ignored
-    this._unprocessedDeadKey = false;
 
     return true;
   }

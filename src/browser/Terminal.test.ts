@@ -81,7 +81,8 @@ describe('Terminal', () => {
         term.browser = { ...term.browser, isWindows: true };
         data = [];
         term.onData(text => data.push(text));
-        textarea = { value: '' } as HTMLTextAreaElement;
+        textarea = { value: '', focus: () => {} } as HTMLTextAreaElement;
+        (term as any).textarea = textarea;
         const view = { classList: { add: () => {}, remove: () => {} } } as unknown as HTMLElement;
         helper = new CompositionHelper(textarea, view, new MockBufferService(10, 5), new MockOptionsService(), term.coreService, new MockRenderService());
         (term as any)._compositionHelper = helper;
@@ -134,6 +135,17 @@ describe('Terminal', () => {
         assert.deepEqual(data, ['\r', '\r']);
       });
 
+      it('resolves a dead key after a standalone Process keypress', () => {
+        const event = { getModifierState: () => false, preventDefault: () => {}, stopPropagation: () => {} };
+        term.keyDown({ ...event, key: 'Dead', keyCode: 222 });
+        (term as any)._keyUp({ ...event, key: 'Dead', keyCode: 222 });
+        processKey();
+        term.keyPress({ charCode: '、'.charCodeAt(0) });
+        (term as any)._keyUp({ ...event, keyCode: 229, key: 'Process' });
+        term.keyDown({ ...event, key: 'Enter', keyCode: 13 });
+        assert.deepEqual(data, ['、', '\r']);
+      });
+
       it('keeps a standalone Process keypress without an input event', async () => {
         processKey();
         term.keyPress({ charCode: 65 });
@@ -145,7 +157,6 @@ describe('Terminal', () => {
 
       for (const action of ['Enter', 'blur']) {
         it('flushes the completed composition and punctuation before ' + action, async () => {
-          (term as any).textarea = textarea;
           textarea.value = 'suffix';
           (textarea as any).selectionStart = (textarea as any).selectionEnd = 0;
           processKey();
