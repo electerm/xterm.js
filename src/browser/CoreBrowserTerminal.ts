@@ -330,7 +330,9 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     // Text can safely be removed on blur. Doing it earlier could interfere with
     // screen readers reading it out.
     this._windowsImeKey = false;
-    this._compositionHelper?.cancelTextareaChange();
+    if (this.browser.isWindows) {
+      this._compositionHelper?.flushTextareaChange();
+    }
     this.textarea!.value = '';
     this.refresh(this.buffer.y, this.buffer.y);
     if (this.coreService.decPrivateModes.sendFocus) {
@@ -427,10 +429,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       // triggered during a partial render the textarea position becomes locked and will not move
       // until it is hidden and a custom move occurs.
       this._syncTextArea();
-      if (this.browser.isWindows) {
-        this._compositionHelper!.cancelTextareaChange();
-      }
-      this._compositionHelper!.compositionstart();
+      this._compositionHelper!.compositionstart(this.browser.isWindows);
       this._compositionHelper!.updateCompositionElements();
     }));
     this._register(addDisposableListener(this.textarea!, 'compositionupdate', (e: CompositionEvent) => this._compositionHelper!.compositionupdate(e)));
@@ -857,6 +856,10 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
   protected _keyDown(event: KeyboardEvent): boolean | undefined {
     this._keyDownHandled = false;
     this._deferredPunctuation = false;
+    if (this.browser.isWindows) {
+      this._compositionHelper!.flushTextareaChange();
+      this._keyPressHandled = false;
+    }
     this._suppressComposedInput = true;
     this._windowsImeKey = false;
 
@@ -1019,10 +1022,10 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       return false;
     }
 
-    // Fcitx5 can finish a candidate and insert punctuation in the same event.
+    // Windows IMEs and Fcitx5 can finish a candidate and insert punctuation in the same event.
     // The pending composition reads both from the textarea in order. Sending
     // the IME-generated keypress here would prepend a second copy.
-    if (this.browser.isDesktopLinuxChromium && !ev.code && ev.charCode >= 32 && this._compositionHelper?.isSendingComposition) {
+    if ((this._windowsImeKey || (this.browser.isDesktopLinuxChromium && !ev.code && ev.charCode >= 32)) && this._compositionHelper?.isSendingComposition) {
       return false;
     }
 
@@ -1078,16 +1081,19 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     if (this.browser.isWindows) {
       const helper = this._compositionHelper!;
       if (ev.isComposing || helper.isComposing || helper.isSendingComposition) {
+        helper.cancelTextareaChange();
         // The pending composition reads trailing text from the textarea in order.
         return false;
       }
-      helper.cancelTextareaChange();
     }
 
     // Only support emoji IMEs when screen reader mode is disabled as the event must bubble up to
     // support reading out character input which can double up input characters.
     // Based on these event traces: https://github.com/xtermjs/xterm.js/issues/3679
     if (this._windowsImeKey || ((!ev.composed || !this._suppressComposedInput) && !this.optionsService.rawOptions.screenReaderMode)) {
+      if (this.browser.isWindows) {
+        this._compositionHelper!.cancelTextareaChange();
+      }
       if (this._keyPressHandled) {
         return false;
       }

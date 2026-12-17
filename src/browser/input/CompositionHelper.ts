@@ -51,7 +51,7 @@ export class CompositionHelper {
   /**
    * The pending textarea change timer, if any.
    */
-  private _textareaChangeTimer?: ReturnType<typeof setTimeout>;
+  private _pendingChange?: { timer: ReturnType<typeof setTimeout>, oldValue: string };
 
   constructor(
     private readonly _textarea: HTMLTextAreaElement,
@@ -71,7 +71,10 @@ export class CompositionHelper {
   /**
    * Handles the compositionstart event, activating the composition view.
    */
-  public compositionstart(): void {
+  public compositionstart(isWindows = false): void {
+    if (isWindows) {
+      this.cancelTextareaChange();
+    }
     this._isComposing = true;
     // It's important to use the selection here instead of textarea length to avoid conflicts with
     // screen reader mode
@@ -206,8 +209,10 @@ export class CompositionHelper {
 
   /** A direct input event supplied the edit, so a later diff would send it again. */
   public cancelTextareaChange(): void {
-    clearTimeout(this._textareaChangeTimer);
-    this._textareaChangeTimer = undefined;
+    if (this._pendingChange) {
+      clearTimeout(this._pendingChange.timer);
+      this._pendingChange = undefined;
+    }
   }
 
   /**
@@ -217,30 +222,32 @@ export class CompositionHelper {
    * IME is active.
    */
   private _handleAnyTextareaChanges(): void {
-    if (this._textareaChangeTimer) {
+    this._pendingChange ??= {
+      oldValue: this._textarea.value,
+      timer: setTimeout(() => this.flushTextareaChange(), 0)
+    };
+  }
+
+  /** Finish an unreported edit before a later key can replace its snapshot. */
+  public flushTextareaChange(): void {
+    if (!this._pendingChange) {
       return;
     }
-    const oldValue = this._textarea.value;
-    this._textareaChangeTimer = setTimeout(() => {
-      this._textareaChangeTimer = undefined;
-      // Ignore if a composition has started since the timeout
-      if (!this._isComposing) {
-        const newValue = this._textarea.value;
-
-        const diff = newValue.replace(oldValue, '');
-
-        this._dataAlreadySent = diff;
-
-        if (newValue.length > oldValue.length) {
-          this._coreService.triggerDataEvent(diff, true);
-        } else if (newValue.length < oldValue.length) {
-          this._coreService.triggerDataEvent(`${C0.DEL}`, true);
-        } else if ((newValue.length === oldValue.length) && (newValue !== oldValue)) {
-          this._coreService.triggerDataEvent(newValue, true);
-        }
-
-      }
-    }, 0);
+    const { oldValue } = this._pendingChange;
+    this.cancelTextareaChange();
+    if (this._isComposing) {
+      return;
+    }
+    const newValue = this._textarea.value;
+    const diff = newValue.replace(oldValue, '');
+    this._dataAlreadySent = diff;
+    if (newValue.length > oldValue.length) {
+      this._coreService.triggerDataEvent(diff, true);
+    } else if (newValue.length < oldValue.length) {
+      this._coreService.triggerDataEvent(C0.DEL, true);
+    } else if (newValue !== oldValue) {
+      this._coreService.triggerDataEvent(newValue, true);
+    }
   }
 
   /**

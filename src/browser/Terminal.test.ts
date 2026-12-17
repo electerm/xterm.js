@@ -108,9 +108,34 @@ describe('Terminal', () => {
         assert.deepEqual(data, ['、']);
       });
 
+      it('does not mistake a new Process key for a previous keypress before keyup', async () => {
+        for (const delayed of [false, true]) {
+          processKey();
+          term.keyPress({ charCode: 65 });
+          commit('A');
+          processKey();
+          if (delayed) {
+            await tick();
+          }
+          commit('、');
+        }
+        await tick();
+        assert.deepEqual(data, ['A', '、', 'A', '、']);
+      });
+
+      it('flushes an unreported edit before the next direct commit', async () => {
+        processKey();
+        textarea.value = 'X';
+        processKey();
+        commit('。');
+        await tick();
+        assert.deepEqual(data, ['X', '。']);
+      });
+
       it('does not echo preedit text or suppress a screen reader IME commit', async () => {
         term.options.screenReaderMode = true;
         processKey();
+        textarea.value = 'n';
         assert.isFalse(term.inputEvent({ inputType: 'insertText', data: 'n', isComposing: true } as InputEvent));
         await tick();
         commit('、');
@@ -118,12 +143,22 @@ describe('Terminal', () => {
         assert.deepEqual(data, ['、']);
       });
 
+      it('preserves the screen reader fallback if keyup precedes input', async () => {
+        term.options.screenReaderMode = true;
+        processKey();
+        (term as any)._keyUp({ keyCode: 229, key: 'Process' });
+        commit('、');
+        await tick();
+        assert.deepEqual(data, ['、']);
+      });
+
       it('keeps a pending candidate before trailing direct input', async () => {
         processKey();
-        helper.compositionstart();
+        helper.compositionstart(term.browser.isWindows);
         textarea.value = '你';
         helper.compositionend();
         processKey();
+        term.keyPress({ charCode: '、'.charCodeAt(0) });
         commit('、');
         await tick();
         assert.deepEqual(data, ['你、']);
