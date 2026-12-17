@@ -66,6 +66,79 @@ describe('Terminal', () => {
       assert.isFalse(term.inputEvent({ ...commit, data: 'A' }));
       assert.deepEqual(data, ['git']);
     });
+    describe('Windows direct IME input', () => {
+      let textarea: HTMLTextAreaElement;
+      let helper: CompositionHelper;
+      let data: string[];
+      const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+      const processKey = () => term.keyDown({ key: 'Process', keyCode: 229 });
+      function commit(text: string): void {
+        textarea.value += text;
+        term.inputEvent({ inputType: 'insertText', composed: true, data: text } as InputEvent);
+      }
+
+      beforeEach(() => {
+        term.browser = { ...term.browser, isWindows: true };
+        data = [];
+        term.onData(text => data.push(text));
+        textarea = { value: '' } as HTMLTextAreaElement;
+        const view = { classList: { add: () => {}, remove: () => {} } } as unknown as HTMLElement;
+        helper = new CompositionHelper(textarea, view, new MockBufferService(10, 5), new MockOptionsService(), term.coreService, new MockRenderService());
+        (term as any)._compositionHelper = helper;
+      });
+
+      it('delivers each direct commit once on either side of the textarea timer', async () => {
+        const commits = ['、', '、', '，', '。', '……', '——', '五笔', '1', '😀'];
+        for (const [i, text] of commits.entries()) {
+          processKey();
+          if (i % 2 === 0) {
+            await tick();
+          }
+          commit(text);
+        }
+        await tick();
+        assert.deepEqual(data, commits);
+      });
+
+      it('does not repeat a commit already sent by keypress', async () => {
+        processKey();
+        term.keyPress({ charCode: '、'.charCodeAt(0) });
+        commit('、');
+        await tick();
+        assert.deepEqual(data, ['、']);
+      });
+
+      it('does not echo preedit text or suppress a screen reader IME commit', async () => {
+        term.options.screenReaderMode = true;
+        processKey();
+        assert.isFalse(term.inputEvent({ inputType: 'insertText', data: 'n', isComposing: true } as InputEvent));
+        await tick();
+        commit('、');
+        await tick();
+        assert.deepEqual(data, ['、']);
+      });
+
+      it('keeps a pending candidate before trailing direct input', async () => {
+        processKey();
+        helper.compositionstart();
+        textarea.value = '你';
+        helper.compositionend();
+        processKey();
+        commit('、');
+        await tick();
+        assert.deepEqual(data, ['你、']);
+      });
+
+      it('keeps the fallback for edits without an insertText event', async () => {
+        processKey();
+        textarea.value = '字';
+        await tick();
+        processKey();
+        textarea.value = '';
+        await tick();
+        assert.deepEqual(data, ['字', '\x7f']);
+      });
+    });
     it('uses the Linux Chromium keypress for IME and ASCII punctuation exactly once', () => {
       term.browser = { ...term.browser, isDesktopLinuxChromium: true };
       const data: string[] = [];

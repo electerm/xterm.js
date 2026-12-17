@@ -350,6 +350,7 @@ export class MockCompositionHelper implements ICompositionHelper {
   public get isComposing(): boolean {
     return false;
   }
+  public cancelTextareaChange(): void {}
   public compositionstart(): void {
     throw new Error('Method not implemented.');
   }

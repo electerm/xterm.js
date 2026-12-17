@@ -51,7 +51,7 @@ export class CompositionHelper {
   /**
    * The pending textarea change timer, if any.
    */
-  private _textareaChangeTimer?: number;
+  private _textareaChangeTimer?: ReturnType<typeof setTimeout>;
 
   constructor(
     private readonly _textarea: HTMLTextAreaElement,
@@ -204,6 +204,12 @@ export class CompositionHelper {
     }
   }
 
+  /** A direct input event supplied the edit, so a later diff would send it again. */
+  public cancelTextareaChange(): void {
+    clearTimeout(this._textareaChangeTimer);
+    this._textareaChangeTimer = undefined;
+  }
+
   /**
    * Apply any changes made to the textarea after the current event chain is allowed to complete.
    * This should be called when not currently composing but a keydown event with the "composition
@@ -215,7 +221,7 @@ export class CompositionHelper {
       return;
     }
     const oldValue = this._textarea.value;
-    this._textareaChangeTimer = window.setTimeout(() => {
+    this._textareaChangeTimer = setTimeout(() => {
       this._textareaChangeTimer = undefined;
       // Ignore if a composition has started since the timeout
       if (!this._isComposing) {
