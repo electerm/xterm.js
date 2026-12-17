@@ -146,6 +146,16 @@ describe('Terminal', () => {
         assert.deepEqual(data, ['、', '\r']);
       });
 
+      it('sends pending printable text before a control keypress in the same Process sequence', async () => {
+        processKey();
+        term.keyPress({ charCode: 65 });
+        term.keyPress({ charCode: 13 });
+        textarea.value = '\n';
+        (term as any)._keyUp({ keyCode: 229, key: 'Process' });
+        await tick();
+        assert.deepEqual(data, ['A', '\r']);
+      });
+
       it('keeps a standalone Process keypress without an input event', async () => {
         processKey();
         term.keyPress({ charCode: 65 });

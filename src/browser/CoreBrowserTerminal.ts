@@ -1078,7 +1078,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       }
       // Preserve terminal control codes. For example Chromium inserts LF
       // into the textarea for Enter, but the terminal expects CR.
-      helper.cancelTextareaChange();
+      helper.flushPendingInput();
     }
     this.coreService.triggerDataEvent(key, true);
 
