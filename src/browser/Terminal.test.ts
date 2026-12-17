@@ -108,6 +108,42 @@ describe('Terminal', () => {
         assert.deepEqual(data, ['、']);
       });
 
+      it('prefers the full commit to a one-code-unit Process keypress', async () => {
+        for (const text of ['……', '五笔', '😀']) {
+          processKey();
+          term.keyPress({ charCode: text.charCodeAt(0) });
+          commit(text);
+        }
+        await tick();
+        assert.deepEqual(data, ['……', '五笔', '😀']);
+      });
+
+      it('keeps a standalone Process keypress without an input event', async () => {
+        processKey();
+        term.keyPress({ charCode: 65 });
+        await tick();
+        assert.deepEqual(data, ['A']);
+      });
+
+      for (const action of ['Enter', 'blur']) {
+        it('flushes the completed composition and punctuation before ' + action, async () => {
+          (term as any).textarea = textarea;
+          textarea.value = 'suffix';
+          (textarea as any).selectionStart = (textarea as any).selectionEnd = 0;
+          processKey();
+          helper.compositionstart(true);
+          textarea.value = '你、suffix';
+          helper.compositionend();
+          if (action === 'Enter') {
+            term.keyDown({ keyCode: 13, key: 'Enter', getModifierState: () => false, preventDefault: () => {}, stopPropagation: () => {} });
+          } else {
+            (term as any)._handleTextAreaBlur();
+          }
+          await tick();
+          assert.equal(data.join(''), action === 'Enter' ? '你、\r' : '你、');
+        });
+      }
+
       it('does not mistake a new Process key for a previous keypress before keyup', async () => {
         for (const delayed of [false, true]) {
           processKey();
@@ -161,7 +197,7 @@ describe('Terminal', () => {
         term.keyPress({ charCode: '、'.charCodeAt(0) });
         commit('、');
         await tick();
-        assert.deepEqual(data, ['你、']);
+        assert.equal(data.join(''), '你、');
       });
 
       it('keeps the fallback for edits without an insertText event', async () => {

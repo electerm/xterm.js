@@ -40,7 +40,8 @@ export type LineData = CharData[];
 export interface ICompositionHelper {
   readonly isComposing: boolean;
   readonly isSendingComposition: boolean;
-  flushTextareaChange(): void;
+  deferTextareaChange(keypress: string): void;
+  flushPendingInput(): void;
   cancelTextareaChange(): void;
   compositionstart(isWindows: boolean): void;
   compositionupdate(ev: CompositionEvent): void;

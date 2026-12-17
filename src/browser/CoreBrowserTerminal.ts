@@ -331,7 +331,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     // screen readers reading it out.
     this._windowsImeKey = false;
     if (this.browser.isWindows) {
-      this._compositionHelper?.flushTextareaChange();
+      this._compositionHelper?.flushPendingInput();
     }
     this.textarea!.value = '';
     this.refresh(this.buffer.y, this.buffer.y);
@@ -857,7 +857,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     this._keyDownHandled = false;
     this._deferredPunctuation = false;
     if (this.browser.isWindows) {
-      this._compositionHelper!.flushTextareaChange();
+      this._compositionHelper!.flushPendingInput();
       this._keyPressHandled = false;
     }
     this._suppressComposedInput = true;
@@ -1055,6 +1055,12 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
 
     this._onKey.fire({ key, domEvent: ev });
     this._showCursor();
+    // A Process keypress may contain just the first UTF-16 code unit.
+    // Prefer the full insertText and use the keypress only if no edit follows.
+    if (this._windowsImeKey) {
+      this._compositionHelper!.deferTextareaChange(key);
+      return true;
+    }
     this.coreService.triggerDataEvent(key, true);
 
     this._keyPressHandled = true;

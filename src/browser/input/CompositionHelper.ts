@@ -36,12 +36,8 @@ export class CompositionHelper {
    */
   private _compositionSuffix: string;
 
-  /**
-   * Whether a composition is in the process of being sent, setting this to false will cancel any
-   * in-progress composition.
-   */
-  private _isSendingComposition: boolean;
-  public get isSendingComposition(): boolean { return this._isSendingComposition; }
+  private _compositionTimer?: ReturnType<typeof setTimeout>;
+  public get isSendingComposition(): boolean { return this._compositionTimer !== undefined; }
 
   /**
    * Data already sent due to keydown event.
@@ -51,7 +47,7 @@ export class CompositionHelper {
   /**
    * The pending textarea change timer, if any.
    */
-  private _pendingChange?: { timer: ReturnType<typeof setTimeout>, oldValue: string };
+  private _pendingChange?: { timer: ReturnType<typeof setTimeout>, oldValue: string, keypress?: string };
 
   constructor(
     private readonly _textarea: HTMLTextAreaElement,
@@ -62,7 +58,6 @@ export class CompositionHelper {
     @IRenderService private readonly _renderService: IRenderService
   ) {
     this._isComposing = false;
-    this._isSendingComposition = false;
     this._compositionPosition = { start: 0, end: 0 };
     this._compositionSuffix = '';
     this._dataAlreadySent = '';
@@ -74,6 +69,7 @@ export class CompositionHelper {
   public compositionstart(isWindows = false): void {
     if (isWindows) {
       this.cancelTextareaChange();
+      this.flushPendingInput();
     }
     this._isComposing = true;
     // It's important to use the selection here instead of textarea length to avoid conflicts with
@@ -117,7 +113,7 @@ export class CompositionHelper {
    * @returns Whether the Terminal should continue processing the keydown event.
    */
   public keydown(ev: KeyboardEvent): boolean {
-    if (this._isComposing || this._isSendingComposition) {
+    if (this._isComposing || this.isSendingComposition) {
       if (ev.keyCode === 20 || ev.keyCode === 229) {
         // 20 is CapsLock, 229 is Enter
         // Continue composing if the keyCode is the "composition character"
@@ -135,7 +131,7 @@ export class CompositionHelper {
     if (ev.keyCode === 229) {
       // If the "composition character" is used but gets to this point it means a non-composition
       // character (eg. numbers and punctuation) was pressed when the IME was active.
-      this._handleAnyTextareaChanges();
+      this.deferTextareaChange();
       return false;
     }
 
@@ -156,7 +152,8 @@ export class CompositionHelper {
 
     if (!waitForPropagation) {
       // Cancel any delayed composition send requests and send the input immediately.
-      this._isSendingComposition = false;
+      clearTimeout(this._compositionTimer);
+      this._compositionTimer = undefined;
       const input = this._textarea.value.substring(this._compositionPosition.start, this._compositionPosition.end);
       this._coreService.triggerDataEvent(input, true);
     } else {
@@ -176,11 +173,10 @@ export class CompositionHelper {
       // - The last compositionupdate event's data property does not always accurately describe
       //   the character, a counter example being Korean where an ending consonsant can move to
       //   the following character if the following input is a vowel.
-      this._isSendingComposition = true;
-      setTimeout(() => {
+      this._compositionTimer = setTimeout(() => {
         // Ensure that the input has not already been sent
-        if (this._isSendingComposition) {
-          this._isSendingComposition = false;
+        if (this.isSendingComposition) {
+          this._compositionTimer = undefined;
           let input;
           // Add length of data already sent due to keydown event,
           // otherwise input characters can be duplicated. (Issue #3191)
@@ -193,11 +189,7 @@ export class CompositionHelper {
             // Keep support for non-composition characters typed immediately after composition end
             // while avoiding re-sending the trailing text that was already present
             // before composition started.
-            const value = this._textarea.value;
-            const valueEnd = currentCompositionSuffix.length > 0 && value.endsWith(currentCompositionSuffix)
-              ? value.length - currentCompositionSuffix.length
-              : value.length;
-            input = value.substring(currentCompositionPosition.start, Math.max(currentCompositionPosition.start, valueEnd));
+            input = this._committedText(currentCompositionPosition.start, currentCompositionSuffix);
           }
           if (input.length > 0) {
             this._coreService.triggerDataEvent(input, true);
@@ -205,6 +197,25 @@ export class CompositionHelper {
         }
       }, 0);
     }
+  }
+
+  private _committedText(start: number, suffix: string): string {
+    const value = this._textarea.value;
+    const end = suffix && value.endsWith(suffix) ? value.length - suffix.length : value.length;
+    return value.slice(start, Math.max(start, end));
+  }
+
+  /** Windows can deliver another key or blur before the compositionend timer. */
+  public flushPendingInput(): void {
+    if (this.isSendingComposition && !this._isComposing) {
+      clearTimeout(this._compositionTimer);
+      this._compositionTimer = undefined;
+      const text = this._committedText(this._compositionPosition.start + this._dataAlreadySent.length, this._compositionSuffix);
+      if (text) {
+        this._coreService.triggerDataEvent(text, true);
+      }
+    }
+    this._flushTextareaChange();
   }
 
   /** A direct input event supplied the edit, so a later diff would send it again. */
@@ -221,19 +232,22 @@ export class CompositionHelper {
    * character" (229) is triggered, in order to allow non-composition text to be entered when an
    * IME is active.
    */
-  private _handleAnyTextareaChanges(): void {
+  public deferTextareaChange(keypress?: string): void {
     this._pendingChange ??= {
       oldValue: this._textarea.value,
-      timer: setTimeout(() => this.flushTextareaChange(), 0)
+      timer: setTimeout(() => this._flushTextareaChange(), 0)
     };
+    if (keypress) {
+      this._pendingChange.keypress = keypress;
+    }
   }
 
   /** Finish an unreported edit before a later key can replace its snapshot. */
-  public flushTextareaChange(): void {
+  private _flushTextareaChange(): void {
     if (!this._pendingChange) {
       return;
     }
-    const { oldValue } = this._pendingChange;
+    const { oldValue, keypress } = this._pendingChange;
     this.cancelTextareaChange();
     if (this._isComposing) {
       return;
@@ -247,6 +261,8 @@ export class CompositionHelper {
       this._coreService.triggerDataEvent(C0.DEL, true);
     } else if (newValue !== oldValue) {
       this._coreService.triggerDataEvent(newValue, true);
+    } else if (keypress) {
+      this._coreService.triggerDataEvent(keypress, true);
     }
   }
 
