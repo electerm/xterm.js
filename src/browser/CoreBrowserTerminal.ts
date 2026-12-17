@@ -1070,8 +1070,13 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       if (helper.isSendingComposition) {
         helper.flushPendingInput();
       }
-      helper.deferTextareaChange(key);
-      return true;
+      if (key >= ' ' && key !== C0.DEL) {
+        helper.deferTextareaChange(key);
+        return true;
+      }
+      // Preserve terminal control codes. For example Chromium inserts LF
+      // into the textarea for Enter, but the terminal expects CR.
+      helper.cancelTextareaChange();
     }
     this.coreService.triggerDataEvent(key, true);
 

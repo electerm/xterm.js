@@ -119,6 +119,21 @@ describe('Terminal', () => {
         assert.deepEqual(data, ['……', '五笔', '😀']);
       });
 
+      it('keeps Enter as CR when the browser inserts a line break for a Process key', async () => {
+        for (const delayed of [false, true]) {
+          processKey();
+          if (delayed) {
+            await tick();
+          }
+          term.keyPress({ charCode: 13 });
+          textarea.value += '\n';
+          term.inputEvent({ inputType: 'insertLineBreak', composed: true } as InputEvent);
+          (term as any)._keyUp({ keyCode: 13, key: 'Enter' });
+        }
+        await tick();
+        assert.deepEqual(data, ['\r', '\r']);
+      });
+
       it('keeps a standalone Process keypress without an input event', async () => {
         processKey();
         term.keyPress({ charCode: 65 });
