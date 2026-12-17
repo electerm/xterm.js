@@ -350,6 +350,9 @@ export class MockCompositionHelper implements ICompositionHelper {
   public get isComposing(): boolean {
     return false;
   }
+  public deferTextareaChange(keypress: string): void {}
+  public flushPendingInput(): string { return ''; }
+  public cancelTextareaChange(): void {}
   public compositionstart(): void {
     throw new Error('Method not implemented.');
   }

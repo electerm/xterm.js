@@ -66,6 +66,242 @@ describe('Terminal', () => {
       assert.isFalse(term.inputEvent({ ...commit, data: 'A' }));
       assert.deepEqual(data, ['git']);
     });
+    describe('Windows direct IME input', () => {
+      let textarea: HTMLTextAreaElement;
+      let helper: CompositionHelper;
+      let data: string[];
+      const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+      const processKey = () => term.keyDown({ key: 'Process', keyCode: 229 });
+      function commit(text: string): void {
+        textarea.value += text;
+        term.inputEvent({ inputType: 'insertText', composed: true, data: text } as InputEvent);
+      }
+
+      beforeEach(() => {
+        term.browser = { ...term.browser, isWindows: true };
+        data = [];
+        term.onData(text => data.push(text));
+        textarea = { value: '', focus: () => {} } as HTMLTextAreaElement;
+        (term as any).textarea = textarea;
+        const view = { classList: { add: () => {}, remove: () => {} } } as unknown as HTMLElement;
+        helper = new CompositionHelper(textarea, view, new MockBufferService(10, 5), new MockOptionsService(), term.coreService, new MockRenderService());
+        (term as any)._compositionHelper = helper;
+      });
+
+      it('delivers each direct commit once on either side of the textarea timer', async () => {
+        const commits = ['、', '、', '，', '。', '……', '——', '五笔', '1', '😀'];
+        for (const [i, text] of commits.entries()) {
+          processKey();
+          if (i % 2 === 0) {
+            await tick();
+          }
+          commit(text);
+        }
+        await tick();
+        assert.deepEqual(data, commits);
+      });
+
+      it('does not repeat a commit already sent by keypress', async () => {
+        processKey();
+        term.keyPress({ charCode: '、'.charCodeAt(0) });
+        commit('、');
+        await tick();
+        assert.deepEqual(data, ['、']);
+      });
+
+      it('prefers the full commit to a one-code-unit Process keypress', async () => {
+        for (const text of ['……', '五笔', '😀']) {
+          processKey();
+          term.keyPress({ charCode: text.charCodeAt(0) });
+          await tick();
+          commit(text);
+        }
+        await tick();
+        assert.deepEqual(data, ['……', '五笔', '😀']);
+      });
+
+      it('keeps Enter as CR when the browser inserts a line break for a Process key', async () => {
+        for (const delayed of [false, true]) {
+          processKey();
+          if (delayed) {
+            await tick();
+          }
+          term.keyPress({ charCode: 13 });
+          textarea.value += '\n';
+          term.inputEvent({ inputType: 'insertLineBreak', composed: true } as InputEvent);
+          (term as any)._keyUp({ keyCode: 13, key: 'Enter' });
+        }
+        await tick();
+        assert.deepEqual(data, ['\r', '\r']);
+      });
+
+      it('resolves a dead key after a standalone Process keypress', () => {
+        const event = { getModifierState: () => false, preventDefault: () => {}, stopPropagation: () => {} };
+        term.keyDown({ ...event, key: 'Dead', keyCode: 222 });
+        (term as any)._keyUp({ ...event, key: 'Dead', keyCode: 222 });
+        processKey();
+        term.keyPress({ charCode: '、'.charCodeAt(0) });
+        (term as any)._keyUp({ ...event, keyCode: 229, key: 'Process' });
+        term.keyDown({ ...event, key: 'Enter', keyCode: 13 });
+        assert.deepEqual(data, ['、', '\r']);
+      });
+
+      it('sends pending printable text before a control keypress in the same Process sequence', async () => {
+        processKey();
+        term.keyPress({ charCode: 65 });
+        term.keyPress({ charCode: 13 });
+        textarea.value = '\n';
+        (term as any)._keyUp({ keyCode: 229, key: 'Process' });
+        await tick();
+        assert.deepEqual(data, ['A', '\r']);
+      });
+
+      it('keeps a standalone Process keypress without an input event', async () => {
+        processKey();
+        term.keyPress({ charCode: 65 });
+        term.keyPress({ charCode: 66 });
+        (term as any)._keyUp({ keyCode: 229, key: 'Process' });
+        await tick();
+        assert.equal(data.join(''), 'AB');
+      });
+
+      for (const action of ['Enter', 'blur']) {
+        it('flushes the completed composition and punctuation before ' + action, async () => {
+          textarea.value = 'suffix';
+          (textarea as any).selectionStart = (textarea as any).selectionEnd = 0;
+          processKey();
+          helper.compositionstart(true);
+          textarea.value = '你、suffix';
+          helper.compositionend();
+          if (action === 'Enter') {
+            term.keyDown({ keyCode: 13, key: 'Enter', getModifierState: () => false, preventDefault: () => {}, stopPropagation: () => {} });
+          } else {
+            (term as any)._handleTextAreaBlur();
+          }
+          await tick();
+          assert.equal(data.join(''), action === 'Enter' ? '你、\r' : '你、');
+        });
+      }
+
+      it('does not mistake a new Process key for a previous keypress before keyup', async () => {
+        for (const delayed of [false, true]) {
+          processKey();
+          term.keyPress({ charCode: 65 });
+          commit('A');
+          processKey();
+          if (delayed) {
+            await tick();
+          }
+          commit('、');
+        }
+        await tick();
+        assert.deepEqual(data, ['A', '、', 'A', '、']);
+      });
+
+      it('flushes an unreported edit before the next direct commit', async () => {
+        processKey();
+        textarea.value = 'X';
+        processKey();
+        commit('。');
+        await tick();
+        assert.deepEqual(data, ['X', '。']);
+      });
+
+      it('does not echo preedit text or suppress a screen reader IME commit', async () => {
+        term.options.screenReaderMode = true;
+        processKey();
+        textarea.value = 'n';
+        assert.isFalse(term.inputEvent({ inputType: 'insertText', data: 'n', isComposing: true } as InputEvent));
+        await tick();
+        commit('、');
+        await tick();
+        assert.deepEqual(data, ['、']);
+      });
+
+      it('delivers screen reader input after the timer and keyup', async () => {
+        term.options.screenReaderMode = true;
+        processKey();
+        await tick();
+        (term as any)._keyUp({ keyCode: 229, key: 'Process' });
+        commit('、');
+        await tick();
+        assert.deepEqual(data, ['、']);
+      });
+
+      it('allows the next Korean syllable to revise the previous one', async () => {
+        processKey();
+        helper.compositionstart(true);
+        textarea.value = '앙';
+        helper.compositionend();
+        processKey();
+        helper.compositionstart(true);
+        textarea.value = '아아';
+        await tick();
+        helper.compositionend();
+        await tick();
+        assert.equal(data.join(''), '아아');
+      });
+
+      it('retains the first of two completed compositions before a synchronous flush', async () => {
+        for (const syllable of ['甲', '乙']) {
+          processKey();
+          helper.compositionstart(true);
+          textarea.value += syllable;
+          helper.compositionend();
+        }
+        term.keyDown({ key: 'Shift', keyCode: 16, shiftKey: true, getModifierState: () => false });
+        await tick();
+        assert.equal(data.join(''), '甲乙');
+      });
+
+      it('does not echo a fallback keypress when the edit arrives after keyup', async () => {
+        term.options.screenReaderMode = true;
+        for (const text of ['、', '……', '😀']) {
+          processKey();
+          term.keyPress({ charCode: text.charCodeAt(0) });
+          await tick();
+          (term as any)._keyUp({ keyCode: 229, key: 'Process' });
+          commit(text);
+        }
+        await tick();
+        assert.equal(data.join(''), '、……😀');
+        assert.include(data, '😀');
+      });
+
+      it('keeps a standalone Process keypress following a completed candidate', async () => {
+        processKey();
+        helper.compositionstart(true);
+        textarea.value = '你';
+        helper.compositionend();
+        processKey();
+        term.keyPress({ charCode: '、'.charCodeAt(0) });
+        (term as any)._keyUp({ keyCode: 229, key: 'Process' });
+        await tick();
+        assert.equal(data.join(''), '你、');
+      });
+
+      it('keeps a pending candidate before trailing direct input', async () => {
+        processKey();
+        helper.compositionstart(term.browser.isWindows);
+        textarea.value = '你';
+        helper.compositionend();
+        processKey();
+        term.keyPress({ charCode: '、'.charCodeAt(0) });
+        commit('、');
+        await tick();
+        assert.equal(data.join(''), '你、');
+      });
+
+      it('keeps the fallback for edits without an insertText event', async () => {
+        processKey();
+        textarea.value = '字';
+        await tick();
+        processKey();
+        textarea.value = '';
+        await tick();
+        assert.deepEqual(data, ['字', '\x7f']);
+      });
+    });
     it('uses the Linux Chromium keypress for IME and ASCII punctuation exactly once', () => {
       term.browser = { ...term.browser, isDesktopLinuxChromium: true };
       const data: string[] = [];

@@ -109,6 +109,8 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
    * Suppress composed insertText while handling a physical key to avoid sending its text twice.
    */
   private _suppressComposedInput: boolean = false;
+  private _windowsImeKey: boolean = false;
+  private _imeFallbackSent: string = '';
 
   /**
    * Records whether the keypress event has already been handled and triggered a data event, if so
@@ -328,6 +330,10 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
   private _handleTextAreaBlur(): void {
     // Text can safely be removed on blur. Doing it earlier could interfere with
     // screen readers reading it out.
+    this._windowsImeKey = false;
+    if (this.browser.isWindows) {
+      this._compositionHelper?.flushPendingInput();
+    }
     this.textarea!.value = '';
     this.refresh(this.buffer.y, this.buffer.y);
     if (this.coreService.decPrivateModes.sendFocus) {
@@ -424,7 +430,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       // triggered during a partial render the textarea position becomes locked and will not move
       // until it is hidden and a custom move occurs.
       this._syncTextArea();
-      this._compositionHelper!.compositionstart();
+      this._compositionHelper!.compositionstart(this.browser.isWindows);
       this._compositionHelper!.updateCompositionElements();
     }));
     this._register(addDisposableListener(this.textarea!, 'compositionupdate', (e: CompositionEvent) => this._compositionHelper!.compositionupdate(e)));
@@ -851,7 +857,13 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
   protected _keyDown(event: KeyboardEvent): boolean | undefined {
     this._keyDownHandled = false;
     this._deferredPunctuation = false;
+    if (this.browser.isWindows) {
+      this._imeFallbackSent = '';
+      this._compositionHelper!.flushPendingInput(event.keyCode === 229 || event.isComposing);
+      this._keyPressHandled = false;
+    }
     this._suppressComposedInput = true;
+    this._windowsImeKey = false;
 
     if (this._customKeyEventHandler && this._customKeyEventHandler(event) === false) {
       return false;
@@ -861,6 +873,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     const shouldIgnoreComposition = this.browser.isMac && this.options.macOptionIsMeta && event.altKey;
 
     if (!shouldIgnoreComposition && !this._compositionHelper!.keydown(event)) {
+      this._windowsImeKey = this.browser.isWindows && event.keyCode === 229;
       if (this.options.scrollOnUserInput && this.buffer.ybase !== this.buffer.ydisp) {
         this.scrollToBottom(true);
       }
@@ -969,6 +982,11 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
   }
 
   protected _keyUp(ev: KeyboardEvent): void {
+    if (this._windowsImeKey) {
+      this._imeFallbackSent += this._compositionHelper!.flushPendingInput(true);
+    }
+    // A direct commit can still arrive after keyup. The next keydown or
+    // blur ends the Process key sequence.
     this._deferredPunctuation = false;
     this._suppressComposedInput = false;
 
@@ -1043,13 +1061,28 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
 
     this._onKey.fire({ key, domEvent: ev });
     this._showCursor();
+    // A handled keypress resolves any dead key even if native input is prevented.
+    this._unprocessedDeadKey = false;
+    // A Process keypress may contain just the first UTF-16 code unit.
+    // Prefer the full insertText and use the keypress only if no edit follows.
+    if (this._windowsImeKey) {
+      const helper = this._compositionHelper!;
+      // A printable keypress starts a separate edit. Drain the preceding
+      // candidate first even if no native input event follows this key.
+      if (helper.isSendingComposition) {
+        helper.flushPendingInput();
+      }
+      if (key >= ' ' && key !== C0.DEL) {
+        helper.deferTextareaChange(key);
+        return true;
+      }
+      // Preserve terminal control codes. For example Chromium inserts LF
+      // into the textarea for Enter, but the terminal expects CR.
+      helper.flushPendingInput();
+    }
     this.coreService.triggerDataEvent(key, true);
 
     this._keyPressHandled = true;
-
-    // The key was handled so clear the dead key state, otherwise certain keystrokes like arrow
-    // keys could be ignored
-    this._unprocessedDeadKey = false;
 
     return true;
   }
@@ -1061,10 +1094,27 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
    * @param ev The input event to be handled.
    */
   protected _inputEvent(ev: InputEvent): boolean {
+    if (!ev.data || ev.inputType !== 'insertText') {
+      return false;
+    }
+    // Windows IMEs (e.g. Sogou Wubi) can commit text after the 229 timer ran.
+    // Prefer the actual edit and leave the timer only for unreported changes.
+    if (this.browser.isWindows) {
+      const helper = this._compositionHelper!;
+      if (ev.isComposing || helper.isComposing || helper.isSendingComposition) {
+        helper.cancelTextareaChange();
+        // The pending composition reads trailing text from the textarea in order.
+        return false;
+      }
+    }
+
     // Only support emoji IMEs when screen reader mode is disabled as the event must bubble up to
-    // support reading out character input which can doubling up input characters
+    // support reading out character input which can double up input characters.
     // Based on these event traces: https://github.com/xtermjs/xterm.js/issues/3679
-    if (ev.data && ev.inputType === 'insertText' && (!ev.composed || !this._suppressComposedInput) && !this.optionsService.rawOptions.screenReaderMode) {
+    if (this._windowsImeKey || ((!ev.composed || !this._suppressComposedInput) && !this.optionsService.rawOptions.screenReaderMode)) {
+      if (this.browser.isWindows) {
+        this._compositionHelper!.cancelTextareaChange();
+      }
       if (this._keyPressHandled) {
         return false;
       }
@@ -1073,8 +1123,17 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       // keys could be ignored
       this._unprocessedDeadKey = false;
 
-      const text = ev.data;
-      this.coreService.triggerDataEvent(text, true);
+      // Some IMEs send the full edit only after keyup delivered a fallback.
+      let text = ev.data;
+      if (this._windowsImeKey && this._imeFallbackSent) {
+        if (text.startsWith(this._imeFallbackSent)) {
+          text = text.slice(this._imeFallbackSent.length);
+        }
+        this._imeFallbackSent = '';
+      }
+      if (text) {
+        this.coreService.triggerDataEvent(text, true);
+      }
       return true;
     }
 
