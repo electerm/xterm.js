@@ -857,7 +857,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     this._keyDownHandled = false;
     this._deferredPunctuation = false;
     if (this.browser.isWindows) {
-      this._compositionHelper!.flushPendingInput();
+      this._compositionHelper!.flushPendingInput(event.keyCode === 229 || event.isComposing);
       this._keyPressHandled = false;
     }
     this._suppressComposedInput = true;
@@ -980,7 +980,11 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
   }
 
   protected _keyUp(ev: KeyboardEvent): void {
-    this._windowsImeKey = false;
+    if (this._windowsImeKey) {
+      this._compositionHelper!.flushPendingInput(true);
+    }
+    // A direct commit can still arrive after keyup. The next keydown or
+    // blur ends the Process key sequence.
     this._deferredPunctuation = false;
     this._suppressComposedInput = false;
 

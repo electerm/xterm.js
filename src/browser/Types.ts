@@ -41,7 +41,7 @@ export interface ICompositionHelper {
   readonly isComposing: boolean;
   readonly isSendingComposition: boolean;
   deferTextareaChange(keypress: string): void;
-  flushPendingInput(): void;
+  flushPendingInput(continuingIme?: boolean): void;
   cancelTextareaChange(): void;
   compositionstart(isWindows: boolean): void;
   compositionupdate(ev: CompositionEvent): void;

@@ -69,7 +69,6 @@ export class CompositionHelper {
   public compositionstart(isWindows = false): void {
     if (isWindows) {
       this.cancelTextareaChange();
-      this.flushPendingInput();
     }
     this._isComposing = true;
     // It's important to use the selection here instead of textarea length to avoid conflicts with
@@ -206,8 +205,9 @@ export class CompositionHelper {
   }
 
   /** Windows can deliver another key or blur before the compositionend timer. */
-  public flushPendingInput(): void {
-    if (this.isSendingComposition && !this._isComposing) {
+  public flushPendingInput(continuingIme = false): void {
+    // A following IME key can still revise the last syllable (e.g. Korean).
+    if (!continuingIme && this.isSendingComposition && !this._isComposing) {
       clearTimeout(this._compositionTimer);
       this._compositionTimer = undefined;
       const text = this._committedText(this._compositionPosition.start + this._dataAlreadySent.length, this._compositionSuffix);
@@ -238,6 +238,9 @@ export class CompositionHelper {
       timer: setTimeout(() => this._flushTextareaChange(), 0)
     };
     if (keypress) {
+      // The insertText event may arrive in a later task. Only resort to
+      // the partial keypress at keyup, blur or the next keydown.
+      clearTimeout(this._pendingChange.timer);
       this._pendingChange.keypress = keypress;
     }
   }

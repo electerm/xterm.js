@@ -112,6 +112,7 @@ describe('Terminal', () => {
         for (const text of ['……', '五笔', '😀']) {
           processKey();
           term.keyPress({ charCode: text.charCodeAt(0) });
+          await tick();
           commit(text);
         }
         await tick();
@@ -121,6 +122,7 @@ describe('Terminal', () => {
       it('keeps a standalone Process keypress without an input event', async () => {
         processKey();
         term.keyPress({ charCode: 65 });
+        (term as any)._keyUp({ keyCode: 229, key: 'Process' });
         await tick();
         assert.deepEqual(data, ['A']);
       });
@@ -179,13 +181,28 @@ describe('Terminal', () => {
         assert.deepEqual(data, ['、']);
       });
 
-      it('preserves the screen reader fallback if keyup precedes input', async () => {
+      it('delivers screen reader input after the timer and keyup', async () => {
         term.options.screenReaderMode = true;
         processKey();
+        await tick();
         (term as any)._keyUp({ keyCode: 229, key: 'Process' });
         commit('、');
         await tick();
         assert.deepEqual(data, ['、']);
+      });
+
+      it('allows the next Korean syllable to revise the previous one', async () => {
+        processKey();
+        helper.compositionstart(true);
+        textarea.value = '앙';
+        helper.compositionend();
+        processKey();
+        helper.compositionstart(true);
+        textarea.value = '아아';
+        await tick();
+        helper.compositionend();
+        await tick();
+        assert.equal(data.join(''), '아아');
       });
 
       it('keeps a pending candidate before trailing direct input', async () => {
