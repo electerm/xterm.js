@@ -232,6 +232,18 @@ describe('Terminal', () => {
         assert.include(data, '😀');
       });
 
+      it('keeps a standalone Process keypress following a completed candidate', async () => {
+        processKey();
+        helper.compositionstart(true);
+        textarea.value = '你';
+        helper.compositionend();
+        processKey();
+        term.keyPress({ charCode: '、'.charCodeAt(0) });
+        (term as any)._keyUp({ keyCode: 229, key: 'Process' });
+        await tick();
+        assert.equal(data.join(''), '你、');
+      });
+
       it('keeps a pending candidate before trailing direct input', async () => {
         processKey();
         helper.compositionstart(term.browser.isWindows);

@@ -1028,10 +1028,10 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       return false;
     }
 
-    // Windows IMEs and Fcitx5 can finish a candidate and insert punctuation in the same event.
+    // Fcitx5 can finish a candidate and insert punctuation in the same event.
     // The pending composition reads both from the textarea in order. Sending
     // the IME-generated keypress here would prepend a second copy.
-    if ((this._windowsImeKey || (this.browser.isDesktopLinuxChromium && !ev.code && ev.charCode >= 32)) && this._compositionHelper?.isSendingComposition) {
+    if (this.browser.isDesktopLinuxChromium && !ev.code && ev.charCode >= 32 && this._compositionHelper?.isSendingComposition) {
       return false;
     }
 
@@ -1064,7 +1064,13 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     // A Process keypress may contain just the first UTF-16 code unit.
     // Prefer the full insertText and use the keypress only if no edit follows.
     if (this._windowsImeKey) {
-      this._compositionHelper!.deferTextareaChange(key);
+      const helper = this._compositionHelper!;
+      // A printable keypress starts a separate edit. Drain the preceding
+      // candidate first even if no native input event follows this key.
+      if (helper.isSendingComposition) {
+        helper.flushPendingInput();
+      }
+      helper.deferTextareaChange(key);
       return true;
     }
     this.coreService.triggerDataEvent(key, true);
