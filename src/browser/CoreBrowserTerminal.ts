@@ -926,9 +926,10 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       if (event.key.charCodeAt(0) >= 65 && event.key.charCodeAt(0) <= 90) {
         return true;
       }
-      // Linux Chromium reports the physical punctuation on keydown and the IME's
-      // committed character on keypress (e.g. Fcitx5: '[' -> '【'). Let it through.
-      if (this.browser.isDesktopLinuxChromium && event.key >= '!' && event.key <= '~' && !/[a-z0-9]/i.test(event.key)) {
+      // Pinyin on macOS and Fcitx5 on Linux Chromium can report ASCII punctuation
+      // on keydown and the IME's committed character on keypress (',' -> '，').
+      const deferPunctuation = this.browser.isDesktopLinuxChromium || (this.browser.isMac && !event.isComposing);
+      if (deferPunctuation && event.key >= '!' && event.key <= '~' && !/[a-z0-9]/i.test(event.key)) {
         if (!this.optionsService.rawOptions.screenReaderMode) {
           event.stopPropagation();
           this._deferredPunctuation = true;
