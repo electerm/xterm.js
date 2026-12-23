@@ -358,6 +358,35 @@ test.describe('API Integration Tests', () => {
       deepStrictEqual(await ctx.page.evaluate(`window.calls`), ['f', 'o', 'o']);
     });
 
+    test('macOS Pinyin punctuation reaches onData once through keypress', async ({ browserName }) => {
+      test.skip(browserName !== 'chromium', 'Requires separate keydown and committed text via CDP');
+      await openTerminal(ctx);
+      await ctx.page.evaluate(`
+        const core = window.term._core;
+        core.browser = { ...core.browser, isMac: true, isWindows: false, isDesktopLinuxChromium: false };
+        window.calls = [];
+        window.term.onData(text => calls.push(text));
+        window.term.element.addEventListener('keydown', e => e.preventDefault());
+        window.term.focus();
+      `);
+      const session = await ctx.page.context().newCDPSession(ctx.page);
+      try {
+        // Chromium reports the physical ASCII key first. Cancelling keydown
+        // prevents the browser from delivering the IME's keypress entirely.
+        for (const [key, code, windowsVirtualKeyCode, modifiers, text] of [
+          [',', 'Comma', 188, 0, '，'], ['.', 'Period', 190, 0, '。'],
+          ['?', 'Slash', 191, 8, '？'], ['!', 'Digit1', 49, 8, '！'], [',', 'Comma', 188, 0, ',']
+        ] as const) {
+          const event = { key, code, windowsVirtualKeyCode, modifiers };
+          await session.send('Input.dispatchKeyEvent', { ...event, type: 'keyDown', text, unmodifiedText: key });
+          await session.send('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+        }
+      } finally {
+        await session.detach();
+      }
+      deepStrictEqual(await ctx.page.evaluate('window.calls'), ['，', '。', '？', '！', ',']);
+    });
+
     test('onKey', async () => {
       await openTerminal(ctx);
       await ctx.page.evaluate(`

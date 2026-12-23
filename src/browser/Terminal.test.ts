@@ -302,60 +302,73 @@ describe('Terminal', () => {
         assert.deepEqual(data, ['字', '\x7f']);
       });
     });
-    it('uses the Linux Chromium keypress for IME and ASCII punctuation exactly once', () => {
-      term.browser = { ...term.browser, isDesktopLinuxChromium: true };
-      const data: string[] = [];
-      term.onData(text => data.push(text));
-      for (const [key, keyCode, text] of [['[', 219, '【'], [']', 221, '】'], ['.', 190, '。'], ['[', 219, '[']] as const) {
-        const events: string[] = [];
-        assert.isTrue(term.keyDown({ key, keyCode, stopPropagation: () => events.push('stop down') }));
-        assert.isTrue(term.keyPress({
-          charCode: text.charCodeAt(0),
-          preventDefault: () => events.push('prevent press'),
-          stopPropagation: () => events.push('stop press')
-        }));
-        assert.deepEqual(events, ['stop down', 'prevent press', 'stop press']);
-        assert.isFalse(term.inputEvent({ inputType: 'insertText', composed: true, data: text } as InputEvent));
-      }
-      assert.deepEqual(data, ['【', '】', '。', '[']);
-    });
-    it('leaves punctuation available to the screen reader without sending it twice', () => {
-      term.browser = { ...term.browser, isDesktopLinuxChromium: true };
-      term.options.screenReaderMode = true;
-      const data: string[] = [];
-      term.onData(text => data.push(text));
-      assert.isTrue(term.keyDown({ key: '[', keyCode: 219 }));
-      assert.isTrue(term.keyPress({ charCode: '【'.charCodeAt(0) }));
-      assert.isFalse(term.inputEvent({ inputType: 'insertText', composed: true, data: '【' } as InputEvent));
-      assert.deepEqual(data, ['【']);
-    });
-    it('keeps punctuation on keydown outside desktop Linux Chromium', () => {
-      term.browser = { ...term.browser, isDesktopLinuxChromium: false };
+    for (const platform of ['macOS', 'Linux Chromium']) {
+      describe(platform + ' punctuation', () => {
+        beforeEach(() => {
+          term.browser = { ...term.browser, isMac: platform === 'macOS', isDesktopLinuxChromium: platform === 'Linux Chromium' };
+        });
+
+        it('uses the IME keypress for plain and shifted punctuation exactly once', () => {
+          const data: string[] = [];
+          term.onData(text => data.push(text));
+          for (const [key, keyCode, shiftKey, text] of [
+            ['[', 219, false, '【'], [']', 221, false, '】'], [',', 188, false, '，'], ['.', 190, false, '。'],
+            ['?', 191, true, '？'], ['!', 49, true, '！'], [',', 188, false, ',']
+          ] as const) {
+            const events: string[] = [];
+            assert.isTrue(term.keyDown({
+              key, keyCode, shiftKey,
+              preventDefault: () => events.push('prevent down'),
+              stopPropagation: () => events.push('stop down')
+            }));
+            assert.isTrue(term.keyPress({
+              charCode: text.charCodeAt(0), shiftKey,
+              preventDefault: () => events.push('prevent press'),
+              stopPropagation: () => events.push('stop press')
+            }));
+            assert.deepEqual(events, ['stop down', 'prevent press', 'stop press']);
+            assert.isFalse(term.inputEvent({ inputType: 'insertText', composed: true, data: text } as InputEvent));
+          }
+          assert.deepEqual(data, ['【', '】', '，', '。', '？', '！', ',']);
+        });
+        it('leaves punctuation available to the screen reader without sending it twice', () => {
+          term.options.screenReaderMode = true;
+          const data: string[] = [];
+          term.onData(text => data.push(text));
+          assert.isTrue(term.keyDown({ key: '[', keyCode: 219 }));
+          assert.isTrue(term.keyPress({ charCode: '【'.charCodeAt(0) }));
+          assert.isFalse(term.inputEvent({ inputType: 'insertText', composed: true, data: '【' } as InputEvent));
+          assert.deepEqual(data, ['【']);
+        });
+        it('lets keyboard protocols encode punctuation on keydown', () => {
+          term.options.vtExtensions = { kittyKeyboard: true, win32InputMode: true };
+          const data: string[] = [];
+          term.onData(text => data.push(text));
+          const event = { type: 'keydown', key: '[', code: 'BracketLeft', keyCode: 219, preventDefault: () => {}, stopPropagation: () => {} };
+          term.coreService.kittyKeyboard.flags = 8; // Report all keys as escape codes.
+          term.keyDown(event);
+          term.coreService.kittyKeyboard.flags = 0;
+          term.coreService.decPrivateModes.win32InputMode = true;
+          term.keyDown(event);
+          assert.equal(data[0], '\x1b[91u');
+          assert.match(data[1], /^\x1b\[219;\d+;91;1;/);
+        });
+        it('keeps digits and Ctrl+[ on keydown', () => {
+          const data: string[] = [];
+          term.onData(text => data.push(text));
+          const event = { preventDefault: () => {}, stopPropagation: () => {} };
+          term.keyDown({ ...event, key: '1', keyCode: 49 });
+          term.keyDown({ ...event, key: '[', keyCode: 219, ctrlKey: true });
+          assert.deepEqual(data, ['1', '\x1b']);
+        });
+      });
+    }
+    it('keeps punctuation on keydown outside macOS and desktop Linux Chromium', () => {
+      term.browser = { ...term.browser, isMac: false, isDesktopLinuxChromium: false };
       const data: string[] = [];
       term.onData(text => data.push(text));
       term.keyDown({ key: '[', keyCode: 219, preventDefault: () => {}, stopPropagation: () => {} });
       assert.deepEqual(data, ['[']);
-    });
-    it('lets keyboard protocols encode punctuation on keydown', () => {
-      term.browser = { ...term.browser, isDesktopLinuxChromium: true };
-      term.options.vtExtensions = { kittyKeyboard: true, win32InputMode: true };
-      const data: string[] = [];
-      term.onData(text => data.push(text));
-      const event = { type: 'keydown', key: '[', code: 'BracketLeft', keyCode: 219, preventDefault: () => {}, stopPropagation: () => {} };
-      term.coreService.kittyKeyboard.flags = 8; // Report all keys as escape codes.
-      term.keyDown(event);
-      term.coreService.kittyKeyboard.flags = 0;
-      term.coreService.decPrivateModes.win32InputMode = true;
-      term.keyDown(event);
-      assert.equal(data[0], '\x1b[91u');
-      assert.match(data[1], /^\x1b\[219;\d+;91;1;/);
-    });
-    it('keeps Ctrl+[ as Escape on Linux Chromium', () => {
-      term.browser = { ...term.browser, isDesktopLinuxChromium: true };
-      const data: string[] = [];
-      term.onData(text => data.push(text));
-      term.keyDown({ key: '[', keyCode: 219, ctrlKey: true, preventDefault: () => {}, stopPropagation: () => {} });
-      assert.deepEqual(data, ['\x1b']);
     });
     it('sends a pending Fcitx5 candidate and trailing punctuation once in order', async () => {
       term.browser = { ...term.browser, isDesktopLinuxChromium: true };
