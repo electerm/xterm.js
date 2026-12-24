@@ -320,6 +320,46 @@ test.describe('API Integration Tests', () => {
       strictEqual(await ctx.page.evaluate(`window.disposeCalled`), true);
     });
 
+    test('disposing the ligatures addon with a pending viewport sync leaves no uncaught errors', async () => {
+      await openTerminal(ctx, { rows: 2 });
+      const errors: string[] = [];
+      const onError = (error: Error) => errors.push(error.message);
+      ctx.page.on('pageerror', onError);
+      try {
+        await ctx.page.evaluate(`
+          new Promise(resolve => {
+            const term = window.term;
+            term.loadAddon(new window.LigaturesAddon());
+            // Dispose in the write callback, before the scroll can sync on the next frame.
+            term.write('line\\r\\n'.repeat(10), () => {
+              term.dispose();
+              requestAnimationFrame(() => requestAnimationFrame(resolve));
+            });
+          })
+        `);
+        deepStrictEqual(errors, []);
+      } finally {
+        ctx.page.off('pageerror', onError);
+      }
+    });
+
+    test('disposing during synchronized output does not restart its timeout', async () => {
+      await openTerminal(ctx);
+      const timers = await ctx.page.evaluate(`
+        new Promise(resolve => {
+          const term = window.term;
+          term.loadAddon(new window.LigaturesAddon());
+          term.write('\\x1b[?2026houtput', () => {
+            const handler = term._core._renderService._syncOutputHandler;
+            const pending = handler._timeout !== undefined;
+            term.dispose();
+            resolve([pending, handler._timeout !== undefined]);
+          });
+        })
+      `);
+      deepStrictEqual(timers, [true, false]);
+    });
+
     test('dispose (terminal)', async () => {
       await openTerminal(ctx);
       await ctx.page.evaluate(`

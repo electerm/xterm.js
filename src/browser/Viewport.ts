@@ -154,6 +154,9 @@ export class Viewport extends Disposable {
   }
 
   public queueSync(ydisp?: number): void {
+    if (this._store.isDisposed) {
+      return;
+    }
     // Update state
     if (ydisp !== undefined) {
       this._latestYDisp = ydisp;
@@ -170,7 +173,7 @@ export class Viewport extends Disposable {
   }
 
   private _sync(ydisp: number = this._bufferService.buffer.ydisp): void {
-    if (!this._renderService || this._isSyncing) {
+    if (this._store.isDisposed || this._isSyncing || !this._renderService.hasRenderer()) {
       return;
     }
     // Defer DOM scroll updates during synchronized output to prevent visible
