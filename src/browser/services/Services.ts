@@ -89,7 +89,7 @@ export interface IRenderService extends IDisposable {
 
   dimensions: IRenderDimensions;
 
-  addRefreshCallback(callback: FrameRequestCallback): number;
+  addRefreshCallback(callback: FrameRequestCallback): number | undefined;
 
   refreshRows(start: number, end: number, sync?: boolean): void;
   clearTextureAtlas(): void;

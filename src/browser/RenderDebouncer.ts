@@ -10,6 +10,7 @@ import { ICoreBrowserService } from './services/Services';
  * Debounces calls to render terminal rows using animation frames.
  */
 export class RenderDebouncer implements IRenderDebouncerWithCallback {
+  private _isDisposed = false;
   private _rowStart: number | undefined;
   private _rowEnd: number | undefined;
   private _rowCount: number | undefined;
@@ -23,19 +24,31 @@ export class RenderDebouncer implements IRenderDebouncerWithCallback {
   }
 
   public dispose(): void {
+    // Addons can request another refresh while the terminal is tearing down.
+    this._isDisposed = true;
+    this._refreshCallbacks.length = 0;
+    this._rowStart = undefined;
+    this._rowEnd = undefined;
+    this._rowCount = undefined;
     if (this._animationFrame !== undefined) {
       this._coreBrowserService.window.cancelAnimationFrame(this._animationFrame);
       this._animationFrame = undefined;
     }
   }
 
-  public addRefreshCallback(callback: FrameRequestCallback): number {
+  public addRefreshCallback(callback: FrameRequestCallback): number | undefined {
+    if (this._isDisposed) {
+      return undefined;
+    }
     this._refreshCallbacks.push(callback);
     this._animationFrame ??= this._coreBrowserService.window.requestAnimationFrame(() => this._innerRefresh());
     return this._animationFrame;
   }
 
   public refresh(rowStart: number | undefined, rowEnd: number | undefined, rowCount: number): void {
+    if (this._isDisposed) {
+      return;
+    }
     this._rowCount = rowCount;
     // Get the min/max row start/end for the arg values
     rowStart = rowStart ?? 0;
@@ -52,6 +65,9 @@ export class RenderDebouncer implements IRenderDebouncerWithCallback {
   }
 
   private _innerRefresh(): void {
+    if (this._isDisposed) {
+      return;
+    }
     this._animationFrame = undefined;
 
     // Make sure values are set
@@ -74,9 +90,14 @@ export class RenderDebouncer implements IRenderDebouncerWithCallback {
   }
 
   private _runRefreshCallbacks(): void {
-    for (const callback of this._refreshCallbacks) {
+    // Callbacks queued during dispatch belong to the next frame.
+    const callbacks = this._refreshCallbacks;
+    this._refreshCallbacks = [];
+    for (const callback of callbacks) {
+      if (this._isDisposed) {
+        return;
+      }
       callback(0);
     }
-    this._refreshCallbacks = [];
   }
 }

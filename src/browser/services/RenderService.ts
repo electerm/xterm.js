@@ -154,6 +154,10 @@ export class RenderService extends Disposable implements IRenderService {
   }
 
   public refreshRows(start: number, end: number, sync: boolean = false, isRedrawOnly: boolean = false): void {
+    // Addon teardown must not restart the synchronized output timer.
+    if (this._store.isDisposed) {
+      return;
+    }
     if (this._isPaused) {
       this._needsFullRefresh = true;
       return;
@@ -256,7 +260,7 @@ export class RenderService extends Disposable implements IRenderService {
     }
   }
 
-  public addRefreshCallback(callback: FrameRequestCallback): number {
+  public addRefreshCallback(callback: FrameRequestCallback): number | undefined {
     return this._renderDebouncer.addRefreshCallback(callback);
   }
 
